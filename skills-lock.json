@@ -1,0 +1,73 @@
+{
+  "skills": {
+    "auth-security": {
+      "commit": "cafc2953203567b437dd0e3b2e896f6d5c9104ae",
+      "computedHash": "f7cb9fdb662dc3ad0a6a50a889c0c3d4bc436b828d3c4747d190083fdae76acb",
+      "installMode": "copy",
+      "skillPath": "plugins/pdw-python-dev-tools/skills/auth-security/SKILL.md",
+      "source": "ingpdw/pdw-python-dev-tool",
+      "sourceType": "github"
+    },
+    "code-slice-hero": {
+      "commit": "82dbae6213e4f1a6b55715ac811988e70bb1036b",
+      "computedHash": "4955f06994e31d3025d0556a87f1f0d8cb73ec1661ee2411c6085e1c509f7e7c",
+      "skillPath": "registry/blocks/code-slice-hero/SKILL.md",
+      "source": "heygen-com/hyperframes",
+      "sourceType": "github"
+    },
+    "fastapi": {
+      "commit": "0124309edd2a59c8413716739e267c4f4e6e2d14",
+      "computedHash": "141f0146e357365d518029ccc74e5b0a256f9a352573c65856780995d1bea52c",
+      "installMode": "copy",
+      "skillPath": "fastapi/.agents/skills/fastapi/SKILL.md",
+      "source": "fastapi/fastapi",
+      "sourceType": "github"
+    },
+    "frontend-design": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "installMode": "copy",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "hyperframes": {
+      "commit": "82dbae6213e4f1a6b55715ac811988e70bb1036b",
+      "computedHash": "90694a2afbee7057f116a068baedd3612c5daeaa477dca09282b163f1cb08eea",
+      "skillPath": "skills/hyperframes/SKILL.md",
+      "source": "heygen-com/hyperframes",
+      "sourceType": "github"
+    },
+    "improve-codebase-architecture": {
+      "commit": "3744ea927a04433bce380acf70dcb4e7aa18c217",
+      "computedHash": "5d69191136d3a0d622ff3a4a07dfa96ec286326380946b8a5e335d5cb6f6b8bc",
+      "installMode": "copy",
+      "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "motion-doctrine": {
+      "commit": "82dbae6213e4f1a6b55715ac811988e70bb1036b",
+      "computedHash": "f78e04b95437299e57e1dde75ac810c428ea9ad066d08c3f6d6efe2fa7abf278",
+      "skillPath": ".agents/skills/motion-doctrine/SKILL.md",
+      "source": "heygen-com/hyperframes",
+      "sourceType": "github"
+    },
+    "orbit-card": {
+      "commit": "82dbae6213e4f1a6b55715ac811988e70bb1036b",
+      "computedHash": "e3ddd11b3a761d3bbf9f04d51053f459478f51bd555460231a078a51ef5a0255",
+      "skillPath": "registry/blocks/orbit-card/SKILL.md",
+      "source": "heygen-com/hyperframes",
+      "sourceType": "github"
+    },
+    "tdd": {
+      "commit": "3744ea927a04433bce380acf70dcb4e7aa18c217",
+      "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c",
+      "installMode": "copy",
+      "skillPath": "skills/engineering/tdd/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

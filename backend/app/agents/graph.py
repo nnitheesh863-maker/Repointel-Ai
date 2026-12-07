@@ -1,0 +1,192 @@
+import time
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from app.llm.provider import generate_grounded_answer
+from app.rag.citation_builder import CitationCheckResult, validate_response_citations
+from app.rag.context_builder import ContextPacket, build_grounded_context
+from app.rag.hybrid_retriever import RankedChunk, hybrid_retrieve
+
+
+class AgentState(TypedDict):
+    repository_id: int
+    branch: str | None
+    question: str
+    top_k: int
+    provider_override: str | None
+    model_override: str | None
+    embedding_provider_override: str | None
+    intent: str
+    rewritten_query: str
+    retrieved_chunks: list[RankedChunk]
+    context_packet: ContextPacket | None
+    specialist_notes: list[str]
+    raw_answer: str
+    citation_check: CitationCheckResult | None
+    final_answer: str
+    iterations: int
+    latency_ms: float
+
+
+def classify_question_intent(question: str) -> str:
+    q = question.lower()
+    if any(w in q for w in ("bug", "error", "fail", "exception", "traceback", "broken", "crash", "why is")):
+        return "bug_investigation"
+    if any(w in q for w in ("security", "vulnerab", "auth", "jwt", "password", "injection", "xss", "csrf")):
+        return "security_analysis"
+    if any(w in q for w in ("depend", "import", "affect", "impact", "call", "communicate")):
+        return "dependency_analysis"
+    if any(w in q for w in ("architecture", "overview", "structure", "layer", "how does")):
+        return "repository_understanding"
+    if any(w in q for w in ("pull request", "pr ", "diff", "risky change")):
+        return "pull_request_review"
+    return "code_search"
+
+
+def rewrite_query_for_code(question: str, intent: str) -> str:
+    expansions = {
+        "bug_investigation": "error exception handler validation failure",
+        "security_analysis": "authentication authorization token hash secret sanitize",
+        "dependency_analysis": "import router service model dependency",
+        "repository_understanding": "main router app architecture entrypoint service",
+        "pull_request_review": "diff modified test risk",
+        "code_search": "",
+    }
+    extra = expansions.get(intent, "")
+    return f"{question} {extra}".strip()
+
+
+async def run_repository_agent(
+    db: Any,
+    repository_id: int,
+    question: str,
+    branch: str | None = None,
+    top_k: int = 8,
+    provider_override: str | None = None,
+    model_override: str | None = None,
+    embedding_provider_override: str | None = None,
+) -> AgentState:
+    """Execute the controlled LangGraph repository intelligence workflow with bounded steps."""
+    started = time.perf_counter()
+    max_iterations = 3
+
+    async def node_classify_intent(state: AgentState) -> dict:
+        intent = classify_question_intent(state["question"])
+        return {"intent": intent, "iterations": state["iterations"] + 1}
+
+    async def node_rewrite_query(state: AgentState) -> dict:
+        rewritten = rewrite_query_for_code(state["question"], state["intent"])
+        return {"rewritten_query": rewritten}
+
+    async def node_retrieve_evidence(state: AgentState) -> dict:
+        chunks = await hybrid_retrieve(
+            db=db,
+            repository_id=state["repository_id"],
+            query=state["rewritten_query"],
+            branch=state["branch"],
+            top_k=state["top_k"],
+            embedding_provider=state["embedding_provider_override"],
+        )
+        return {"retrieved_chunks": chunks}
+
+    async def node_verify_evidence(state: AgentState) -> dict:
+        packet = build_grounded_context(state["retrieved_chunks"])
+        return {"context_packet": packet}
+
+    async def node_specialist_tools(state: AgentState) -> dict:
+        notes: list[str] = []
+        top_files = [c.file_path for c in state["retrieved_chunks"][:4]]
+        if state["intent"] in {"dependency_analysis", "bug_investigation", "repository_understanding"} and top_files:
+            edges = await db.dependency_edges.find(
+                {
+                    "repository_id": state["repository_id"],
+                    "$or": [
+                        {"source_file_path": {"$in": top_files}},
+                        {"target_file_path": {"$in": top_files}},
+                    ],
+                }
+            ).to_list(length=10)
+            for edge in edges:
+                target = edge.get("target_file_path") or edge["target_path_or_module"]
+                notes.append(f"- Dependency edge: `{edge['source_file_path']}` -> `{target}` ({edge['edge_type']})")
+
+        if state["intent"] == "security_analysis":
+            findings = await db.security_findings.find(
+                {"repository_id": state["repository_id"]}
+            ).to_list(length=6)
+            for f in findings:
+                notes.append(
+                    f"- Static security finding [{f['severity'].upper()} {f.get('cwe_id')}]: "
+                    f"`{f['file_path']}:L{f['line_number']}` — {f['title']}"
+                )
+        return {"specialist_notes": notes}
+
+    async def node_synthesize_answer(state: AgentState) -> dict:
+        packet = state["context_packet"] or ContextPacket("", [], 0, 0)
+        answer = await generate_grounded_answer(
+            question=state["question"],
+            intent=state["intent"],
+            packet=packet,
+            specialist_notes=state["specialist_notes"],
+            provider_override=state["provider_override"],
+            model_override=state["model_override"],
+        )
+        return {"raw_answer": answer}
+
+    async def node_validate_citations(state: AgentState) -> dict:
+        check = validate_response_citations(state["raw_answer"], state["retrieved_chunks"])
+        final = state["raw_answer"]
+        if check.hallucinated_citations:
+            final += (
+                "\n\n> **Citation Verification Notice:** Some references could not be matched to indexed chunks: "
+                + ", ".join(f"`{c}`" for c in check.hallucinated_citations)
+            )
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        return {"citation_check": check, "final_answer": final, "latency_ms": elapsed_ms}
+
+    def route_after_verify(state: AgentState) -> str:
+        if state["iterations"] >= max_iterations:
+            return "specialist"
+        return "specialist"
+
+    graph = StateGraph(AgentState)
+    graph.add_node("classify", node_classify_intent)
+    graph.add_node("rewrite", node_rewrite_query)
+    graph.add_node("retrieve", node_retrieve_evidence)
+    graph.add_node("verify", node_verify_evidence)
+    graph.add_node("specialist", node_specialist_tools)
+    graph.add_node("synthesize", node_synthesize_answer)
+    graph.add_node("validate", node_validate_citations)
+
+    graph.add_edge(START, "classify")
+    graph.add_edge("classify", "rewrite")
+    graph.add_edge("rewrite", "retrieve")
+    graph.add_edge("retrieve", "verify")
+    graph.add_conditional_edges("verify", route_after_verify, {"specialist": "specialist"})
+    graph.add_edge("specialist", "synthesize")
+    graph.add_edge("synthesize", "validate")
+    graph.add_edge("validate", END)
+
+    compiled = graph.compile()
+    initial_state: AgentState = {
+        "repository_id": repository_id,
+        "branch": branch,
+        "question": question,
+        "top_k": top_k,
+        "provider_override": provider_override,
+        "model_override": model_override,
+        "embedding_provider_override": embedding_provider_override,
+        "intent": "code_search",
+        "rewritten_query": question,
+        "retrieved_chunks": [],
+        "context_packet": None,
+        "specialist_notes": [],
+        "raw_answer": "",
+        "citation_check": None,
+        "final_answer": "",
+        "iterations": 0,
+        "latency_ms": 0.0,
+    }
+    final_state = await compiled.ainvoke(initial_state)
+    return final_state  # type: ignore[return-value]
