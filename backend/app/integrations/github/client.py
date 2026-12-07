@@ -42,11 +42,15 @@ class GitHubClient:
 
     async def _request(self, method: str, path: str, params: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}/{path.lstrip('/')}"
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
             response = await client.request(method, url, headers=self._headers(), params=params)
         if response.status_code == 401:
             raise AuthenticationError("GitHub token is invalid or expired")
         if response.status_code == 404:
+            if path.startswith("/repos/") and not self.access_token:
+                raise NotFoundError(
+                    "GitHub repository not found. Check the owner/repo spelling, or connect a GitHub token in Settings if the repository is private."
+                )
             raise NotFoundError(f"GitHub resource not found: {path}")
         if response.status_code == 403:
             raise AppError(403, "GitHub API rate limit or permission denied", code="github_forbidden")

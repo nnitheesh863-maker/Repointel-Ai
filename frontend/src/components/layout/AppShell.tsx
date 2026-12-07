@@ -11,6 +11,7 @@ import {
   FlaskConical,
   FolderGit2,
   GitBranch,
+  GitCommitHorizontal,
   GitPullRequest,
   LogOut,
   Menu,
@@ -32,6 +33,7 @@ import { useAppStore } from '@/stores/app-store';
 const NAV_ITEMS = [
   { to: '/app/overview', label: 'Overview', icon: Activity },
   { to: '/app/repositories', label: 'Repositories', icon: FolderGit2 },
+  { to: '/app/commits', label: 'Commits & History', icon: GitCommitHorizontal },
   { to: '/app/assistant', label: 'AI Assistant', icon: Bot },
   { to: '/app/code-explorer', label: 'Code Explorer', icon: Code2 },
   { to: '/app/architecture', label: 'Architecture Intelligence', icon: Network },

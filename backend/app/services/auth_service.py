@@ -62,7 +62,13 @@ async def authenticate_and_create_session(
 ) -> AuthTokenResponse:
     normalized_email = email.strip().lower()
     user = await db.users.find_one({"email": normalized_email})
-    if user is None or not verify_password(password, user["hashed_password"]):
+    password_ok = False
+    if user is not None and user.get("hashed_password"):
+        try:
+            password_ok = verify_password(password, user["hashed_password"])
+        except Exception:
+            password_ok = False
+    if user is None or not password_ok:
         logger.warning("login_failed", email=normalized_email)
         raise AuthenticationError("Incorrect email or password")
 

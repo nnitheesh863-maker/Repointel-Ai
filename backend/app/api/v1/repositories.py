@@ -9,10 +9,11 @@ from app.api.dependencies import CurrentUserDep, OwnedRepositoryDep, get_current
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
 from app.core.security import decrypt_secret, verify_github_webhook_signature
 from app.db.mongo import DbDep, next_id
-from app.ingestion.pipeline import run_repository_indexing
+from app.ingestion.pipeline import run_repository_indexing, sync_repository_commits
 from app.integrations.github.client import GitHubClient
 from app.schemas.repository import (
     BranchSwitchRequest,
+    CommitResponse,
     IndexingJobResponse,
     RepositoryConnectRequest,
     RepositoryDetailResponse,
@@ -42,15 +43,27 @@ async def list_repositories(
     return [RepositoryResponse.model_validate(r) for r in repos]
 
 
+def _normalize_repo_full_name(raw_value: str) -> str:
+    value = raw_value.strip().strip("/")
+    for prefix in ("https://github.com/", "http://github.com/", "github.com/"):
+        if value.lower().startswith(prefix):
+            value = value[len(prefix) :]
+            break
+    if value.endswith(".git"):
+        value = value[:-4]
+    parts = [p for p in value.split("/") if p]
+    if len(parts) < 2:
+        raise ValidationAppError("Repository must be in 'owner/repo' format or a GitHub repository URL")
+    return f"{parts[0]}/{parts[1]}"
+
+
 @router.post("/connect", response_model=RepositoryDetailResponse, status_code=status.HTTP_201_CREATED)
 async def connect_repository(
     payload: RepositoryConnectRequest,
     current_user: CurrentUserDep,
     db: DbDep,
 ) -> RepositoryDetailResponse:
-    full_name = payload.full_name.strip().strip("/")
-    if "/" not in full_name:
-        raise ValidationAppError("Repository full_name must be in 'owner/repo' format")
+    full_name = _normalize_repo_full_name(payload.full_name)
 
     existing = await db.repositories.find_one(
         {"owner_id": current_user["id"], "full_name": full_name}
@@ -112,35 +125,99 @@ async def connect_repository(
         )
         token = decrypt_secret(inst["encrypted_access_token"]) if inst else None
         gh = GitHubClient(access_token=token)
-        meta = await gh.get_repository(full_name)
-        branches = await gh.list_branches(meta.full_name)
-        active_branch = payload.branch or meta.default_branch
-        repo_doc = {
-            "id": repo_id,
-            "owner_id": current_user["id"],
-            "installation_id": inst["id"] if inst else None,
-            "github_repo_id": meta.github_repo_id,
-            "full_name": meta.full_name,
-            "name": meta.name,
-            "github_owner": meta.owner,
-            "description": meta.description,
-            "html_url": meta.html_url,
-            "default_branch": meta.default_branch,
-            "active_branch": active_branch,
-            "is_private": meta.is_private,
-            "primary_language": meta.primary_language,
-            "stars_count": meta.stars_count,
-            "index_status": "pending",
-            "last_indexed_at": None,
-            "last_indexed_commit": None,
-            "last_error": None,
-            "total_files": 0,
-            "total_chunks": 0,
-            "total_symbols": 0,
-            "local_path": None,
-            "created_at": now,
-            "updated_at": now,
-        }
+        try:
+            meta = await gh.get_repository(full_name)
+            branches = await gh.list_branches(meta.full_name)
+            active_branch = payload.branch or meta.default_branch
+            repo_doc = {
+                "id": repo_id,
+                "owner_id": current_user["id"],
+                "installation_id": inst["id"] if inst else None,
+                "github_repo_id": meta.github_repo_id,
+                "full_name": meta.full_name,
+                "name": meta.name,
+                "github_owner": meta.owner,
+                "description": meta.description,
+                "html_url": meta.html_url,
+                "default_branch": meta.default_branch,
+                "active_branch": active_branch,
+                "is_private": meta.is_private,
+                "primary_language": meta.primary_language,
+                "stars_count": meta.stars_count,
+                "index_status": "pending",
+                "last_indexed_at": None,
+                "last_indexed_commit": None,
+                "last_error": None,
+                "total_files": 0,
+                "total_chunks": 0,
+                "total_symbols": 0,
+                "local_path": None,
+                "created_at": now,
+                "updated_at": now,
+            }
+        except Exception:
+            # Fallback via git ls-remote when unauthenticated GitHub REST API hits 403 rate limit
+            import subprocess
+
+            remote_url = (
+                f"https://x-access-token:{token}@github.com/{full_name}.git"
+                if token
+                else f"https://github.com/{full_name}.git"
+            )
+            ls_head = subprocess.check_output(
+                ["git", "ls-remote", "--symref", remote_url, "HEAD"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+            ls_heads = subprocess.check_output(
+                ["git", "ls-remote", "--heads", remote_url],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+            default_branch = ""
+            for line in ls_head.splitlines():
+                if line.startswith("ref: refs/heads/"):
+                    default_branch = line.split("\t", 1)[0].removeprefix("ref: refs/heads/").strip()
+                    break
+            branches = []
+            for line in ls_heads.splitlines():
+                if "\trefs/heads/" in line:
+                    sha, ref = line.split("\t", 1)
+                    branches.append({"name": ref.removeprefix("refs/heads/").strip(), "head_sha": sha.strip()})
+            if not branches:
+                raise ValueError("Repository not found or has no branches")
+            branch_names = [b["name"] for b in branches]
+            if not default_branch or default_branch not in branch_names:
+                default_branch = "main" if "main" in branch_names else branch_names[0]
+            active_branch = payload.branch or default_branch
+            repo_doc = {
+                "id": repo_id,
+                "owner_id": current_user["id"],
+                "installation_id": inst["id"] if inst else None,
+                "github_repo_id": None,
+                "full_name": full_name,
+                "name": repo_name,
+                "github_owner": github_owner,
+                "description": f"GitHub repository {full_name}",
+                "html_url": f"https://github.com/{full_name}",
+                "default_branch": default_branch,
+                "active_branch": active_branch,
+                "is_private": bool(token),
+                "primary_language": None,
+                "stars_count": 0,
+                "index_status": "pending",
+                "last_indexed_at": None,
+                "last_indexed_commit": None,
+                "last_error": None,
+                "total_files": 0,
+                "total_chunks": 0,
+                "total_symbols": 0,
+                "local_path": None,
+                "created_at": now,
+                "updated_at": now,
+            }
         await db.repositories.insert_one(repo_doc)
         branches_rows = []
         for b in branches:
@@ -149,13 +226,20 @@ async def connect_repository(
                 "repository_id": repo_id,
                 "name": b["name"],
                 "head_sha": b["head_sha"],
-                "is_default": b["name"] == meta.default_branch,
+                "is_default": b["name"] == repo_doc["default_branch"],
                 "created_at": now,
                 "updated_at": now,
             }
             branches_rows.append(b_doc)
         if branches_rows:
             await db.repository_branches.insert_many(branches_rows)
+
+    try:
+        await sync_repository_commits(db, repo_doc, branch=repo_doc["active_branch"], limit=30, detail_limit=10)
+    except Exception as exc:
+        # Commit sync failure should not block initial repository connection
+        from app.core.logging import get_logger
+        get_logger(__name__).warning("initial_commit_sync_failed", repository=full_name, error=str(exc))
 
     return RepositoryDetailResponse.model_validate({**repo_doc, "branches": branches_rows})
 
@@ -256,6 +340,62 @@ async def get_index_status(
         .to_list(length=limit)
     )
     return [IndexingJobResponse.model_validate(j) for j in jobs]
+
+
+def _serialize_commit(doc: dict) -> CommitResponse:
+    raw_paths = doc.get("changed_paths_json")
+    paths = json.loads(raw_paths) if isinstance(raw_paths, str) and raw_paths else []
+    return CommitResponse.model_validate(
+        {
+            **doc,
+            "changed_paths": paths,
+            "changed_files_detail": doc.get("changed_files_detail") or [],
+        }
+    )
+
+
+@router.get("/{repository_id}/commits", response_model=list[CommitResponse])
+async def list_repository_commits(
+    repo: OwnedRepositoryDep,
+    db: DbDep,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    bug_fix_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[CommitResponse]:
+    filt: dict = {"repository_id": repo["id"]}
+    if bug_fix_only:
+        filt["is_bug_fix"] = True
+    commits = (
+        await db.commits.find(filt)
+        .sort("committed_at", -1)
+        .limit(limit)
+        .to_list(length=limit)
+    )
+    if q:
+        ql = q.lower()
+        commits = [
+            c
+            for c in commits
+            if ql in c["message"].lower()
+            or ql in c["author_name"].lower()
+            or ql in c["sha"].lower()
+        ]
+    return [_serialize_commit(c) for c in commits]
+
+
+@router.post("/{repository_id}/commits/sync", response_model=list[CommitResponse])
+async def sync_commits_endpoint(
+    repo: OwnedRepositoryDep,
+    db: DbDep,
+) -> list[CommitResponse]:
+    await sync_repository_commits(db, repo, branch=repo["active_branch"], limit=50, detail_limit=20)
+    commits = (
+        await db.commits.find({"repository_id": repo["id"]})
+        .sort("committed_at", -1)
+        .limit(50)
+        .to_list(length=50)
+    )
+    return [_serialize_commit(c) for c in commits]
 
 
 @webhook_router.post("/github")

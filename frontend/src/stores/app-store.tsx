@@ -39,7 +39,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   });
   const [activeRepoId, setActiveRepoIdState] = useState<number | null>(() => {
     const raw = localStorage.getItem('repointel_active_repo');
-    return raw ? Number(raw) : null;
+    if (!raw) return null;
+    const num = Number(raw);
+    return Number.isInteger(num) && num > 0 ? num : null;
   });
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 

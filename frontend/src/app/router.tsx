@@ -9,6 +9,7 @@ import { LoginPage } from '@/features/auth/LoginPage';
 import { RegisterPage } from '@/features/auth/RegisterPage';
 import { BugInvestigationPage } from '@/features/bug-investigation/BugInvestigationPage';
 import { CodeExplorerPage } from '@/features/code-explorer/CodeExplorerPage';
+import { CommitsPage } from '@/features/commits/CommitsPage';
 import { OverviewPage } from '@/features/dashboard/OverviewPage';
 import { DependenciesPage } from '@/features/dependencies/DependenciesPage';
 import { EvaluationPage } from '@/features/evaluation/EvaluationPage';
@@ -51,6 +52,7 @@ export const router = createBrowserRouter(
             { index: true, element: <Navigate to="/app/overview" replace /> },
             { path: 'overview', element: <OverviewPage /> },
             { path: 'repositories', element: <RepositoriesPage /> },
+            { path: 'commits', element: <CommitsPage /> },
             { path: 'assistant', element: <AssistantPage /> },
             { path: 'code-explorer', element: <CodeExplorerPage /> },
             { path: 'architecture', element: <ArchitecturePage /> },

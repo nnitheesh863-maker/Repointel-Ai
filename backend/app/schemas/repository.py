@@ -61,6 +61,32 @@ class RepositoryDetailResponse(RepositoryResponse):
     branches: list[RepositoryBranchResponse] = Field(default_factory=list)
 
 
+class CommitFileChange(BaseModel):
+    filename: str
+    status: str = "modified"
+    additions: int = 0
+    deletions: int = 0
+
+
+class CommitResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    repository_id: int
+    sha: str
+    author_name: str
+    author_email: str | None = None
+    message: str
+    committed_at: datetime
+    additions: int
+    deletions: int
+    files_changed: int
+    is_bug_fix: bool
+    html_url: str | None = None
+    changed_paths: list[str] = Field(default_factory=list)
+    changed_files_detail: list[CommitFileChange] = Field(default_factory=list)
+
+
 class IndexingJobResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

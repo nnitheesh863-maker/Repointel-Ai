@@ -78,6 +78,30 @@ export interface IndexingJob {
   created_at: string;
 }
 
+export interface CommitFileChange {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface CommitItem {
+  id: number;
+  repository_id: number;
+  sha: string;
+  author_name: string;
+  author_email?: string | null;
+  message: string;
+  committed_at: string;
+  additions: number;
+  deletions: number;
+  files_changed: number;
+  is_bug_fix: boolean;
+  html_url?: string | null;
+  changed_paths: string[];
+  changed_files_detail: CommitFileChange[];
+}
+
 export interface RetrievedSource {
   id: number;
   chunk_id?: number | null;

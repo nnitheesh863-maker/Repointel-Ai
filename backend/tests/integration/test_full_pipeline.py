@@ -54,13 +54,14 @@ async def test_end_to_end_indexing_rag_chat_streaming_security_ml_and_eval(
     ).json()
     headers = {"Authorization": f"Bearer {user['access_token']}"}
 
-    # 1. Connect local repo
+    # 1. Connect local repo (also verifies URL normalization)
     conn = await client.post(
         "/api/v1/repositories/connect",
         headers=headers,
-        json={"full_name": "acme/sample-app", "local_path": str(sample_repo_dir)},
+        json={"full_name": "https://github.com/acme/sample-app.git", "local_path": str(sample_repo_dir)},
     )
     assert conn.status_code == 201
+    assert conn.json()["full_name"] == "acme/sample-app"
     repo_id = conn.json()["id"]
 
     # 2. Index repository
@@ -80,7 +81,11 @@ async def test_end_to_end_indexing_rag_chat_streaming_security_ml_and_eval(
     assert reidx.status_code == 200
     assert reidx.json()["chunks_created"] == 0
 
-    # 3. Code explorer, symbols, dependencies, architecture
+    # 3. Code explorer, symbols, dependencies, architecture, commits
+    commits_resp = await client.get(f"/api/v1/repositories/{repo_id}/commits", headers=headers)
+    assert commits_resp.status_code == 200
+    assert isinstance(commits_resp.json(), list)
+
     files = (await client.get(f"/api/v1/repositories/{repo_id}/files", headers=headers)).json()
     assert any(f["path"] == "app/services/attendance_loader.py" for f in files)
 

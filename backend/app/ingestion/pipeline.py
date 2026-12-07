@@ -1,6 +1,8 @@
 import hashlib
 import json
+import shutil
 import subprocess
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -53,6 +55,7 @@ _ALLOWED_EXTENSIONS = {
     ".css",
     ".html",
     ".sh",
+    ".txt",
 }
 
 _IGNORED_FILENAMES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock"}
@@ -67,7 +70,13 @@ def should_index_path(rel_path: str) -> bool:
     if filename in _IGNORED_FILENAMES:
         return False
     lower = filename.lower()
-    return any(lower.endswith(ext) for ext in _ALLOWED_EXTENSIONS) or filename in {"Dockerfile", "Makefile"}
+    return any(lower.endswith(ext) for ext in _ALLOWED_EXTENSIONS) or filename in {
+        "Dockerfile",
+        "Makefile",
+        "README",
+        "LICENSE",
+        "CHANGELOG",
+    }
 
 
 def _sha256_text(text: str) -> str:
@@ -169,6 +178,153 @@ def _scan_local_repository(local_path: str) -> tuple[str, list[tuple[str, str]],
     return commit_sha, files, commits
 
 
+def _clone_github_repo_to_temp(
+    full_name: str,
+    branch: str,
+    access_token: str | None = None,
+    depth: int = 50,
+) -> tuple[str, list[tuple[str, str]], list[dict]]:
+    """Shallow-clone a GitHub repository locally to read all files and git log commits without REST rate limits."""
+    tmp_dir = tempfile.mkdtemp(prefix="repointel_clone_")
+    try:
+        clone_url = (
+            f"https://x-access-token:{access_token}@github.com/{full_name}.git"
+            if access_token
+            else f"https://github.com/{full_name}.git"
+        )
+        try:
+            subprocess.check_call(
+                [
+                    "git",
+                    "clone",
+                    "--depth",
+                    str(depth),
+                    "--single-branch",
+                    "--branch",
+                    branch,
+                    clone_url,
+                    tmp_dir,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+            )
+        except subprocess.CalledProcessError:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            Path(tmp_dir).mkdir(parents=True, exist_ok=True)
+            subprocess.check_call(
+                ["git", "clone", "--depth", str(depth), clone_url, tmp_dir],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+            )
+        return _scan_local_repository(tmp_dir)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+async def sync_repository_commits(
+    db: Any,
+    repository: dict[str, Any],
+    branch: str | None = None,
+    limit: int = 50,
+    detail_limit: int = 20,
+) -> int:
+    """Fetch commits from GitHub or local git and upsert them into MongoDB."""
+    repo_id = repository["id"]
+    target_branch = branch or repository["active_branch"]
+    raw_commits: list[dict] = []
+
+    if repository.get("local_path"):
+        _, _, raw_commits = _scan_local_repository(repository["local_path"])
+    else:
+        token = await _get_user_github_token(db, repository["owner_id"])
+        effective_detail_limit = detail_limit if token else 5
+        try:
+            gh = GitHubClient(access_token=token)
+            gh_commits = await gh.list_commits(repository["full_name"], target_branch, limit=limit)
+            for idx, c_item in enumerate(gh_commits):
+                sha = str(c_item["sha"])
+                commit_meta = c_item.get("commit", {})
+                author_meta = commit_meta.get("author", {})
+                dt_str = str(author_meta.get("date") or datetime.now(UTC).isoformat())
+                additions = 0
+                deletions = 0
+                paths: list[str] = []
+                files_detail: list[dict] = []
+
+                if idx < effective_detail_limit:
+                    try:
+                        detail = await gh.get_commit_detail(repository["full_name"], sha)
+                        stats = detail.get("stats", {})
+                        additions = int(stats.get("additions", 0))
+                        deletions = int(stats.get("deletions", 0))
+                        for f in detail.get("files", []):
+                            if "filename" in f:
+                                paths.append(f["filename"])
+                                files_detail.append(
+                                    {
+                                        "filename": f["filename"],
+                                        "status": f.get("status", "modified"),
+                                        "additions": int(f.get("additions", 0)),
+                                        "deletions": int(f.get("deletions", 0)),
+                                    }
+                                )
+                    except Exception:
+                        pass
+
+                raw_commits.append(
+                    {
+                        "sha": sha,
+                        "author_name": str(author_meta.get("name") or "unknown"),
+                        "author_email": author_meta.get("email"),
+                        "committed_at": datetime.fromisoformat(dt_str.replace("Z", "+00:00")),
+                        "message": str(commit_meta.get("message") or ""),
+                        "additions": additions,
+                        "deletions": deletions,
+                        "paths": paths,
+                        "files_detail": files_detail,
+                        "html_url": c_item.get("html_url")
+                        or f"https://github.com/{repository['full_name']}/commit/{sha}",
+                    }
+                )
+        except Exception:
+            # Fall back to git clone log if GitHub REST API is unauthenticated/rate-limited
+            _, _, raw_commits = _clone_github_repo_to_temp(
+                repository["full_name"], target_branch, access_token=token, depth=limit
+            )
+
+    inserted_or_updated = 0
+    now = datetime.now(UTC)
+    for c_data in raw_commits:
+        exists_c = await db.commits.find_one({"repository_id": repo_id, "sha": c_data["sha"]})
+        payload = {
+            "repository_id": repo_id,
+            "sha": c_data["sha"],
+            "author_name": c_data["author_name"][:120],
+            "author_email": c_data.get("author_email"),
+            "message": c_data["message"],
+            "committed_at": c_data["committed_at"],
+            "additions": c_data["additions"],
+            "deletions": c_data["deletions"],
+            "files_changed": len(c_data["paths"]),
+            "is_bug_fix": _is_bug_fix_commit(c_data["message"]),
+            "changed_paths_json": json.dumps(c_data["paths"]),
+            "changed_files_detail": c_data.get("files_detail", []),
+            "html_url": c_data.get("html_url"),
+            "updated_at": now,
+        }
+        if exists_c is None:
+            payload["id"] = await next_id(db, "commits")
+            payload["created_at"] = now
+            await db.commits.insert_one(payload)
+            inserted_or_updated += 1
+        elif not exists_c.get("changed_files_detail") and payload["changed_files_detail"]:
+            await db.commits.update_one({"id": exists_c["id"]}, {"$set": payload})
+            inserted_or_updated += 1
+    return inserted_or_updated
+
+
 async def run_repository_indexing(
     db: Any,
     repository: dict[str, Any],
@@ -199,46 +355,37 @@ async def run_repository_indexing(
             commit_sha, source_files, raw_commits = _scan_local_repository(repository["local_path"])
         else:
             token = await _get_user_github_token(db, repository["owner_id"])
-            gh = GitHubClient(access_token=token)
-            commit_sha, tree_entries = await gh.get_tree(repository["full_name"], branch)
-            candidate_paths = [
-                entry["path"]
-                for entry in tree_entries
-                if entry.get("type") == "blob"
-                and int(entry.get("size", 0)) <= settings.max_file_size_bytes
-                and should_index_path(str(entry["path"]))
-            ][: min(settings.max_repo_files, 160)]
-
-            for rel_path in candidate_paths:
-                content = await gh.get_file_content(repository["full_name"], rel_path, commit_sha)
-                if content:
-                    source_files.append((rel_path, content))
-
-            gh_commits = await gh.list_commits(repository["full_name"], branch, limit=25)
-            for c_item in gh_commits[:15]:
-                sha = str(c_item["sha"])
-                detail = await gh.get_commit_detail(repository["full_name"], sha)
-                stats = detail.get("stats", {})
-                commit_meta = c_item.get("commit", {})
-                author_meta = commit_meta.get("author", {})
-                dt_str = str(author_meta.get("date") or datetime.now(UTC).isoformat())
-                raw_commits.append(
-                    {
-                        "sha": sha,
-                        "author_name": str(author_meta.get("name") or "unknown"),
-                        "author_email": author_meta.get("email"),
-                        "committed_at": datetime.fromisoformat(dt_str.replace("Z", "+00:00")),
-                        "message": str(commit_meta.get("message") or ""),
-                        "additions": int(stats.get("additions", 0)),
-                        "deletions": int(stats.get("deletions", 0)),
-                        "paths": [f["filename"] for f in detail.get("files", []) if "filename" in f],
-                    }
+            try:
+                commit_sha, source_files, raw_commits = _clone_github_repo_to_temp(
+                    repository["full_name"], branch, access_token=token, depth=50
                 )
+            except Exception:
+                gh = GitHubClient(access_token=token)
+                commit_sha, tree_entries = await gh.get_tree(repository["full_name"], branch)
+                candidate_paths = [
+                    entry["path"]
+                    for entry in tree_entries
+                    if entry.get("type") == "blob"
+                    and int(entry.get("size", 0)) <= settings.max_file_size_bytes
+                    and should_index_path(str(entry["path"]))
+                ][: min(settings.max_repo_files, 160)]
 
-            gh_prs = await gh.list_pull_requests(repository["full_name"], state="all", limit=10)
+                for rel_path in candidate_paths:
+                    content = await gh.get_file_content(repository["full_name"], rel_path, commit_sha)
+                    if content:
+                        source_files.append((rel_path, content))
+
+            gh = GitHubClient(access_token=token)
+            try:
+                gh_prs = await gh.list_pull_requests(repository["full_name"], state="all", limit=10)
+            except Exception:
+                gh_prs = []
             for pr_item in gh_prs:
                 pr_num = int(pr_item["number"])
-                pr_files = await gh.list_pull_request_files(repository["full_name"], pr_num)
+                try:
+                    pr_files = await gh.list_pull_request_files(repository["full_name"], pr_num)
+                except Exception:
+                    pr_files = []
                 existing_pr = await db.pull_requests.find_one(
                     {"repository_id": repo_id, "pr_number": pr_num}
                 )
@@ -302,25 +449,29 @@ async def run_repository_indexing(
             exists_c = await db.commits.find_one(
                 {"repository_id": repo_id, "sha": c_data["sha"]}
             )
+            commit_payload = {
+                "repository_id": repo_id,
+                "sha": c_data["sha"],
+                "author_name": c_data["author_name"][:120],
+                "author_email": c_data.get("author_email"),
+                "message": c_data["message"],
+                "committed_at": c_data["committed_at"],
+                "additions": c_data["additions"],
+                "deletions": c_data["deletions"],
+                "files_changed": len(c_data["paths"]),
+                "is_bug_fix": _is_bug_fix_commit(c_data["message"]),
+                "changed_paths_json": json.dumps(c_data["paths"]),
+                "changed_files_detail": c_data.get("files_detail", []),
+                "html_url": c_data.get("html_url")
+                or f"https://github.com/{repository['full_name']}/commit/{c_data['sha']}",
+                "updated_at": datetime.now(UTC),
+            }
             if exists_c is None:
-                await db.commits.insert_one(
-                    {
-                        "id": await next_id(db, "commits"),
-                        "repository_id": repo_id,
-                        "sha": c_data["sha"],
-                        "author_name": c_data["author_name"][:120],
-                        "author_email": c_data.get("author_email"),
-                        "message": c_data["message"],
-                        "committed_at": c_data["committed_at"],
-                        "additions": c_data["additions"],
-                        "deletions": c_data["deletions"],
-                        "files_changed": len(c_data["paths"]),
-                        "is_bug_fix": _is_bug_fix_commit(c_data["message"]),
-                        "changed_paths_json": json.dumps(c_data["paths"]),
-                        "created_at": datetime.now(UTC),
-                        "updated_at": datetime.now(UTC),
-                    }
-                )
+                commit_payload["id"] = await next_id(db, "commits")
+                commit_payload["created_at"] = datetime.now(UTC)
+                await db.commits.insert_one(commit_payload)
+            elif not exists_c.get("changed_files_detail") and commit_payload["changed_files_detail"]:
+                await db.commits.update_one({"id": exists_c["id"]}, {"$set": commit_payload})
 
         existing_files_rows = await db.repository_files.find(
             {"repository_id": repo_id, "branch": branch}
@@ -352,7 +503,7 @@ async def run_repository_indexing(
         pending_imports: list[tuple[str, str, str | None, int]] = []
         sec_docs: list[dict[str, Any]] = []
 
-        for idx, (rel_path, content) in enumerate(source_files, start=1):
+        for _idx, (rel_path, content) in enumerate(source_files, start=1):
             c_hash = _sha256_text(content)
             parsed = parse_source_file(rel_path, content)
 

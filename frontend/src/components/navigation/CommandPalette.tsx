@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, FolderGit2, Bot, Code2, ShieldAlert, Activity } from 'lucide-react';
+import { Search, FolderGit2, Bot, Code2, ShieldAlert, Activity, GitCommitHorizontal } from 'lucide-react';
 
 import { useAppStore } from '@/stores/app-store';
 import type { Repository } from '@/types/api';
@@ -8,6 +8,7 @@ import type { Repository } from '@/types/api';
 const QUICK_ROUTES = [
   { label: 'Overview dashboard', path: '/app/overview', icon: Activity },
   { label: 'Repositories & indexing', path: '/app/repositories', icon: FolderGit2 },
+  { label: 'Commits & change history', path: '/app/commits', icon: GitCommitHorizontal },
   { label: 'AI Assistant workspace', path: '/app/assistant', icon: Bot },
   { label: 'Code Explorer', path: '/app/code-explorer', icon: Code2 },
   { label: 'Security Analysis', path: '/app/security', icon: ShieldAlert },

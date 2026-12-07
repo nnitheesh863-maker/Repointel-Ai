@@ -122,10 +122,15 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (!response.ok) {
-    const detail =
+    const rawDetail =
       parsed && typeof parsed === 'object' && 'detail' in parsed
-        ? String((parsed as { detail: unknown }).detail)
-        : `Request failed with status ${response.status}`;
+        ? String((parsed as { detail: unknown }).detail).trim()
+        : '';
+    const detail =
+      rawDetail ||
+      (response.status >= 500
+        ? `Backend server error (${response.status}). Make sure the FastAPI backend is running on port 8000.`
+        : `Request failed with status ${response.status}`);
     throw new ApiError(response.status, detail);
   }
 

@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderGit2, Play, RefreshCw, Trash2, AlertCircle } from 'lucide-react';
+import { FolderGit2, GitCommitHorizontal, Play, RefreshCw, Trash2, AlertCircle } from 'lucide-react';
 
 import { Badge, Button, Card, EmptyState, Input, Skeleton } from '@/components/ui/primitives';
 import { ApiError } from '@/services/api-client';
@@ -24,6 +25,12 @@ export function RepositoriesPage() {
   const { data: indexHistory = [] } = useQuery({
     queryKey: ['index-status', activeRepoId],
     queryFn: () => repointelApi.repositories.indexStatus(activeRepoId!),
+    enabled: Boolean(activeRepoId),
+  });
+
+  const { data: recentCommits = [] } = useQuery({
+    queryKey: ['repo-commits', activeRepoId, '', false],
+    queryFn: () => repointelApi.repositories.commits(activeRepoId!),
     enabled: Boolean(activeRepoId),
   });
 
@@ -98,9 +105,11 @@ export function RepositoriesPage() {
           className="grid gap-3 md:grid-cols-12"
         >
           <div className="md:col-span-4">
-            <label className="mb-1 block text-xs text-secondary">GitHub owner/repo</label>
+            <label className="mb-1 block text-xs text-secondary">
+              GitHub owner/repo or URL
+            </label>
             <Input
-              placeholder="fastapi/fastapi"
+              placeholder="fastapi/fastapi or https://github.com/fastapi/fastapi"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
             />
@@ -268,6 +277,49 @@ export function RepositoriesPage() {
               </div>
             ))}
           </div>
+        </Card>
+      )}
+
+      {/* Recent GitHub Commits Preview */}
+      {activeRepoId && (
+        <Card className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-primary">
+              <GitCommitHorizontal className="h-4 w-4 text-accent" />
+              Recent GitHub commits ({recentCommits.length})
+            </h2>
+            <Link to="/app/commits" className="text-xs text-accent hover:underline">
+              View all commits & diffs
+            </Link>
+          </div>
+          {recentCommits.length === 0 ? (
+            <p className="text-xs text-muted">
+              No commits synced yet for the selected repository. Run Full index or open Commits & History to sync.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {recentCommits.slice(0, 8).map((c) => (
+                <div
+                  key={c.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-subtle bg-canvas px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-primary">
+                      {c.message.split(/\r?\n/)[0]}
+                    </div>
+                    <div className="font-mono text-[11px] text-secondary">
+                      {c.author_name} · {new Date(c.committed_at).toLocaleString()} · {c.files_changed} file(s)
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono text-[11px]">
+                    <span className="text-signal">+{c.additions}</span>
+                    <span className="text-danger">-{c.deletions}</span>
+                    <Badge tone="neutral">{c.sha.slice(0, 7)}</Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       )}
     </div>

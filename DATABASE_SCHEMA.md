@@ -1,16 +1,16 @@
-# Database Schema (`backend/app/models/`)
+# Database Schema (MongoDB Atlas)
 
-REPOINTEL AI uses SQLAlchemy 2.0 + Alembic migrations targeting PostgreSQL 16 with `pgvector` (`VECTOR(384)`) and automatic SQLite JSON-vector fallback for local tests.
+REPOINTEL AI stores normalized, tenant-isolated documents in **MongoDB Atlas** (`MONGODB_DB_NAME`, default `repointel_ai`) with atomic integer sequence counters (`counters` collection) and compound unique indexes initialized in `app/db/mongo.py`.
 
-## Normalized Tables
-1. `users` — User accounts, Argon2id password hashes, roles, LLM/embedding overrides.
+## Collections
+1. `users` — User accounts, Argon2id password hashes, roles, LLM/embedding overrides (`id`, `email` unique).
 2. `user_sessions` — Active JWT `jti` / `refresh_jti` tracking for session revocation & logout.
-3. `github_installations` — Fernet-encrypted GitHub OAuth/PAT tokens bound to `users.id`.
-4. `repositories` — Connected repositories, tenant owner FK (`owner_id`), active branch, stats.
+3. `github_installations` — Fernet-encrypted GitHub OAuth/PAT tokens bound to `user_id`.
+4. `repositories` — Connected repositories, tenant owner (`owner_id`), active branch, stats.
 5. `repository_branches` — Synced branch names and head commit SHAs.
 6. `commits` — Commit metadata, churn stats, `is_bug_fix` label, changed paths JSON.
 7. `repository_files` — Indexed source files with `content_hash`, language, line count, complexity.
-8. `code_chunks` — Semantic AST chunks with `start_line`, `end_line`, `symbol_name`, `EmbeddingVector(384)`.
+8. `code_chunks` — Semantic AST chunks with `start_line`, `end_line`, `symbol_name`, and 384-d `embedding` vectors.
 9. `code_symbols` — Functions, classes, methods, interfaces with signatures and complexity.
 10. `dependency_edges` — Parsed imports (`source_file_path` → `target_file_path`).
 11. `conversations` — User-scoped repository chat threads.

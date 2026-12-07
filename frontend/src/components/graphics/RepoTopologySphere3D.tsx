@@ -43,6 +43,10 @@ export function RepoTopologySphere3D({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    if (typeof navigator !== 'undefined' && navigator.userAgent.includes('jsdom')) {
+      setWebglUnsupported(true);
+      return;
+    }
 
     let renderer: THREE.WebGLRenderer | null = null;
     try {

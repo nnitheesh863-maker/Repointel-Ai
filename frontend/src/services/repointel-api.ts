@@ -3,6 +3,7 @@ import type {
   ArchitectureOverview,
   AuthTokens,
   CodeSymbol,
+  CommitItem,
   Conversation,
   DependencyEdge,
   EvaluationRun,
@@ -59,6 +60,15 @@ export const repointelApi = {
         body: { incremental },
       }),
     indexStatus: (id: number) => apiRequest<IndexingJob[]>(`/repositories/${id}/index-status`),
+    commits: (id: number, q?: string, bugFixOnly = false) => {
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (bugFixOnly) params.set('bug_fix_only', 'true');
+      const qs = params.toString();
+      return apiRequest<CommitItem[]>(`/repositories/${id}/commits${qs ? `?${qs}` : ''}`);
+    },
+    syncCommits: (id: number) =>
+      apiRequest<CommitItem[]>(`/repositories/${id}/commits/sync`, { method: 'POST' }),
   },
 
   assistant: {
