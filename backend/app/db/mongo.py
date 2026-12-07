@@ -84,6 +84,19 @@ async def next_id(db: Any, sequence_name: str) -> int:
     return int(doc["seq"])
 
 
+async def allocate_ids(db: Any, sequence_name: str, count: int) -> list[int]:
+    if count <= 0:
+        return []
+    doc = await db.counters.find_one_and_update(
+        {"_id": sequence_name},
+        {"$inc": {"seq": count}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    end = int(doc["seq"])
+    return list(range(end - count + 1, end + 1))
+
+
 async def get_db() -> AsyncGenerator[Any, None]:
     yield get_database()
 

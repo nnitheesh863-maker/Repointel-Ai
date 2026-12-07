@@ -155,7 +155,7 @@ async def connect_repository(
                 "created_at": now,
                 "updated_at": now,
             }
-        except Exception:
+        except Exception as exc:
             # Fallback via git ls-remote when unauthenticated GitHub REST API hits 403 rate limit
             import subprocess
 
@@ -187,7 +187,7 @@ async def connect_repository(
                     sha, ref = line.split("\t", 1)
                     branches.append({"name": ref.removeprefix("refs/heads/").strip(), "head_sha": sha.strip()})
             if not branches:
-                raise ValueError("Repository not found or has no branches")
+                raise NotFoundError("Repository not found or has no branches") from exc
             branch_names = [b["name"] for b in branches]
             if not default_branch or default_branch not in branch_names:
                 default_branch = "main" if "main" in branch_names else branch_names[0]

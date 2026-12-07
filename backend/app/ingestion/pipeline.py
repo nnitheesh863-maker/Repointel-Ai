@@ -14,7 +14,7 @@ from app.code_intelligence.tree_sitter_parser import parse_source_file
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.security import decrypt_secret
-from app.db.mongo import next_id
+from app.db.mongo import allocate_ids, next_id
 from app.integrations.github.client import GitHubClient
 from app.rag.embeddings import generate_embeddings
 
@@ -444,11 +444,16 @@ async def run_repository_indexing(
                 {"$set": {"head_sha": commit_sha, "updated_at": datetime.now(UTC)}},
             )
 
-        # Upsert commits
+        # Bulk upsert commits
+        existing_commits = await db.commits.find({"repository_id": repo_id}).to_list(length=5000)
+        existing_commit_by_sha = {c["sha"]: c for c in existing_commits}
+        new_commit_shas = [c["sha"] for c in raw_commits if c["sha"] not in existing_commit_by_sha]
+        new_commit_ids = await allocate_ids(db, "commits", len(new_commit_shas))
+        new_commit_id_iter = iter(new_commit_ids)
+        commits_to_insert: list[dict[str, Any]] = []
+
         for c_data in raw_commits:
-            exists_c = await db.commits.find_one(
-                {"repository_id": repo_id, "sha": c_data["sha"]}
-            )
+            exists_c = existing_commit_by_sha.get(c_data["sha"])
             commit_payload = {
                 "repository_id": repo_id,
                 "sha": c_data["sha"],
@@ -467,11 +472,13 @@ async def run_repository_indexing(
                 "updated_at": datetime.now(UTC),
             }
             if exists_c is None:
-                commit_payload["id"] = await next_id(db, "commits")
+                commit_payload["id"] = next(new_commit_id_iter)
                 commit_payload["created_at"] = datetime.now(UTC)
-                await db.commits.insert_one(commit_payload)
+                commits_to_insert.append(commit_payload)
             elif not exists_c.get("changed_files_detail") and commit_payload["changed_files_detail"]:
                 await db.commits.update_one({"id": exists_c["id"]}, {"$set": commit_payload})
+        if commits_to_insert:
+            await db.commits.insert_many(commits_to_insert)
 
         existing_files_rows = await db.repository_files.find(
             {"repository_id": repo_id, "branch": branch}
@@ -499,53 +506,29 @@ async def run_repository_indexing(
         emb_provider = owner.get("embedding_provider_override") if owner else None
 
         files_total = len(source_files)
-        total_chunks_created = 0
         pending_imports: list[tuple[str, str, str | None, int]] = []
-        sec_docs: list[dict[str, Any]] = []
+        raw_sec_issues: list[Any] = []
+        paths_to_replace: list[str] = []
+        staged_files: list[tuple[dict[str, Any], list[Any], list[Any]]] = []
 
-        for _idx, (rel_path, content) in enumerate(source_files, start=1):
+        for rel_path, content in source_files:
             c_hash = _sha256_text(content)
             parsed = parse_source_file(rel_path, content)
 
             for imp in parsed.imports:
                 pending_imports.append((rel_path, imp.target, imp.symbol_name, imp.line_number))
 
-            for sec in scan_file_for_security_issues(rel_path, content):
-                sec_docs.append(
-                    {
-                        "id": await next_id(db, "security_findings"),
-                        "repository_id": repo_id,
-                        "file_path": sec.file_path,
-                        "line_number": sec.line_number,
-                        "rule_id": sec.rule_id,
-                        "title": sec.title,
-                        "severity": sec.severity,
-                        "cwe_id": sec.cwe_id,
-                        "evidence_snippet": sec.evidence_snippet,
-                        "remediation": sec.remediation,
-                        "finding_status": sec.finding_status,
-                        "created_at": datetime.now(UTC),
-                        "updated_at": datetime.now(UTC),
-                    }
-                )
+            raw_sec_issues.extend(scan_file_for_security_issues(rel_path, content))
 
             existing_file = existing_by_path.get(rel_path)
             if incremental and existing_file is not None and existing_file["content_hash"] == c_hash:
                 continue
 
             if existing_file is not None:
-                await db.repository_files.delete_one({"id": existing_file["id"]})
-                await db.code_chunks.delete_many(
-                    {"repository_id": repo_id, "branch": branch, "file_path": rel_path}
-                )
-                await db.code_symbols.delete_many(
-                    {"repository_id": repo_id, "file_path": rel_path}
-                )
+                paths_to_replace.append(rel_path)
 
             module_name = rel_path.rsplit(".", 1)[0].replace("/", ".")
-            file_id = await next_id(db, "repository_files")
-            file_doc = {
-                "id": file_id,
+            file_meta = {
                 "repository_id": repo_id,
                 "branch": branch,
                 "path": rel_path,
@@ -560,31 +543,6 @@ async def run_repository_indexing(
                 "created_at": datetime.now(UTC),
                 "updated_at": datetime.now(UTC),
             }
-            await db.repository_files.insert_one(file_doc)
-
-            if parsed.symbols:
-                sym_docs = []
-                for sym in parsed.symbols:
-                    sym_docs.append(
-                        {
-                            "id": await next_id(db, "code_symbols"),
-                            "repository_id": repo_id,
-                            "file_id": file_id,
-                            "file_path": rel_path,
-                            "name": sym.name[:255],
-                            "qualified_name": sym.qualified_name[:500],
-                            "kind": sym.kind,
-                            "signature": sym.signature[:500] if sym.signature else None,
-                            "docstring": sym.docstring,
-                            "start_line": sym.start_line,
-                            "end_line": sym.end_line,
-                            "complexity": sym.complexity,
-                            "created_at": datetime.now(UTC),
-                            "updated_at": datetime.now(UTC),
-                        }
-                    )
-                await db.code_symbols.insert_many(sym_docs)
-
             semantic_chunks = build_semantic_chunks(
                 file_path=rel_path,
                 content=content,
@@ -592,64 +550,145 @@ async def run_repository_indexing(
                 commit_hash=commit_sha,
                 parsed=parsed,
             )
-            if semantic_chunks:
-                vectors = await generate_embeddings(
-                    [f"{ch.file_path}\n{ch.symbol_name or ''}\n{ch.content}" for ch in semantic_chunks],
-                    provider_override=emb_provider,
-                )
-                chunk_docs = []
-                for ch, vec in zip(semantic_chunks, vectors, strict=True):
-                    chunk_docs.append(
-                        {
-                            "id": await next_id(db, "code_chunks"),
-                            "repository_id": repo_id,
-                            "file_id": file_id,
-                            "file_path": ch.file_path,
-                            "branch": ch.branch,
-                            "commit_hash": ch.commit_hash,
-                            "language": ch.language,
-                            "chunk_type": ch.chunk_type,
-                            "symbol_name": ch.symbol_name,
-                            "parent_module": ch.parent_module,
-                            "start_line": ch.start_line,
-                            "end_line": ch.end_line,
-                            "content": ch.content,
-                            "content_hash": ch.content_hash,
-                            "token_estimate": ch.token_estimate,
-                            "embedding": vec,
-                            "created_at": datetime.now(UTC),
-                            "updated_at": datetime.now(UTC),
-                        }
-                    )
-                    total_chunks_created += 1
-                await db.code_chunks.insert_many(chunk_docs)
+            staged_files.append((file_meta, parsed.symbols, semantic_chunks))
 
-        if sec_docs:
+        if paths_to_replace:
+            await db.repository_files.delete_many(
+                {"repository_id": repo_id, "branch": branch, "path": {"$in": paths_to_replace}}
+            )
+            await db.code_chunks.delete_many(
+                {"repository_id": repo_id, "branch": branch, "file_path": {"$in": paths_to_replace}}
+            )
+            await db.code_symbols.delete_many(
+                {"repository_id": repo_id, "file_path": {"$in": paths_to_replace}}
+            )
+
+        file_ids = await allocate_ids(db, "repository_files", len(staged_files))
+        total_sym_count = sum(len(syms) for _, syms, _ in staged_files)
+        sym_ids = iter(await allocate_ids(db, "code_symbols", total_sym_count))
+        total_chunk_count = sum(len(chs) for _, _, chs in staged_files)
+        chunk_ids = iter(await allocate_ids(db, "code_chunks", total_chunk_count))
+
+        all_chunks_flat: list[tuple[int, Any]] = []
+        file_docs: list[dict[str, Any]] = []
+        sym_docs: list[dict[str, Any]] = []
+
+        for file_id, (file_meta, parsed_syms, sem_chunks) in zip(file_ids, staged_files, strict=True):
+            file_meta["id"] = file_id
+            file_docs.append(file_meta)
+            for sym in parsed_syms:
+                sym_docs.append(
+                    {
+                        "id": next(sym_ids),
+                        "repository_id": repo_id,
+                        "file_id": file_id,
+                        "file_path": file_meta["path"],
+                        "name": sym.name[:255],
+                        "qualified_name": sym.qualified_name[:500],
+                        "kind": sym.kind,
+                        "signature": sym.signature[:500] if sym.signature else None,
+                        "docstring": sym.docstring,
+                        "start_line": sym.start_line,
+                        "end_line": sym.end_line,
+                        "complexity": sym.complexity,
+                        "created_at": file_meta["created_at"],
+                        "updated_at": file_meta["updated_at"],
+                    }
+                )
+            for ch in sem_chunks:
+                all_chunks_flat.append((file_id, ch))
+
+        if file_docs:
+            await db.repository_files.insert_many(file_docs)
+        if sym_docs:
+            await db.code_symbols.insert_many(sym_docs)
+
+        total_chunks_created = 0
+        if all_chunks_flat:
+            vectors = await generate_embeddings(
+                [
+                    f"{ch.file_path}\n{ch.symbol_name or ''}\n{ch.content}"
+                    for _, ch in all_chunks_flat
+                ],
+                provider_override=emb_provider,
+            )
+            chunk_docs = []
+            chunk_now = datetime.now(UTC)
+            for (file_id, ch), vec in zip(all_chunks_flat, vectors, strict=True):
+                chunk_docs.append(
+                    {
+                        "id": next(chunk_ids),
+                        "repository_id": repo_id,
+                        "file_id": file_id,
+                        "file_path": ch.file_path,
+                        "branch": ch.branch,
+                        "commit_hash": ch.commit_hash,
+                        "language": ch.language,
+                        "chunk_type": ch.chunk_type,
+                        "symbol_name": ch.symbol_name,
+                        "parent_module": ch.parent_module,
+                        "start_line": ch.start_line,
+                        "end_line": ch.end_line,
+                        "content": ch.content,
+                        "content_hash": ch.content_hash,
+                        "token_estimate": ch.token_estimate,
+                        "embedding": vec,
+                        "created_at": chunk_now,
+                        "updated_at": chunk_now,
+                    }
+                )
+                total_chunks_created += 1
+            await db.code_chunks.insert_many(chunk_docs)
+
+        if raw_sec_issues:
+            sec_ids = iter(await allocate_ids(db, "security_findings", len(raw_sec_issues)))
+            sec_now = datetime.now(UTC)
+            sec_docs = [
+                {
+                    "id": next(sec_ids),
+                    "repository_id": repo_id,
+                    "file_path": sec.file_path,
+                    "line_number": sec.line_number,
+                    "rule_id": sec.rule_id,
+                    "title": sec.title,
+                    "severity": sec.severity,
+                    "cwe_id": sec.cwe_id,
+                    "evidence_snippet": sec.evidence_snippet,
+                    "remediation": sec.remediation,
+                    "finding_status": sec.finding_status,
+                    "created_at": sec_now,
+                    "updated_at": sec_now,
+                }
+                for sec in raw_sec_issues
+            ]
             await db.security_findings.insert_many(sec_docs)
 
         seen_edges: set[tuple[str, str, str]] = set()
-        edge_docs: list[dict[str, Any]] = []
+        unique_imports: list[tuple[str, str, str | None, int]] = []
         for src_path, target, sym_name, line_no in pending_imports:
             edge_key = (src_path, target, "import")
-            if edge_key in seen_edges:
-                continue
-            seen_edges.add(edge_key)
-            resolved_target = resolve_import_to_repo_file(src_path, target, current_paths)
-            edge_docs.append(
+            if edge_key not in seen_edges:
+                seen_edges.add(edge_key)
+                unique_imports.append((src_path, target, sym_name, line_no))
+
+        if unique_imports:
+            edge_ids = iter(await allocate_ids(db, "dependency_edges", len(unique_imports)))
+            edge_now = datetime.now(UTC)
+            edge_docs = [
                 {
-                    "id": await next_id(db, "dependency_edges"),
+                    "id": next(edge_ids),
                     "repository_id": repo_id,
                     "source_file_path": src_path,
                     "target_path_or_module": target[:500],
-                    "target_file_path": resolved_target,
+                    "target_file_path": resolve_import_to_repo_file(src_path, target, current_paths),
                     "edge_type": "import",
                     "symbol_name": sym_name[:255] if sym_name else None,
                     "line_number": line_no,
-                    "created_at": datetime.now(UTC),
-                    "updated_at": datetime.now(UTC),
+                    "created_at": edge_now,
+                    "updated_at": edge_now,
                 }
-            )
-        if edge_docs:
+                for src_path, target, sym_name, line_no in unique_imports
+            ]
             await db.dependency_edges.insert_many(edge_docs)
 
         total_chunks_in_db = await db.code_chunks.count_documents(
