@@ -120,6 +120,46 @@ async def run_repository_agent(
                     f"- Static security finding [{f['severity'].upper()} {f.get('cwe_id')}]: "
                     f"`{f['file_path']}:L{f['line_number']}` — {f['title']}"
                 )
+
+        if state["intent"] == "repository_understanding" or not state["retrieved_chunks"]:
+            total_files = await db.repository_files.count_documents({"repository_id": state["repository_id"]})
+            total_symbols = await db.code_symbols.count_documents({"repository_id": state["repository_id"]})
+            total_edges = await db.dependency_edges.count_documents({"repository_id": state["repository_id"]})
+            if total_files:
+                notes.append(
+                    f"- Repository index totals: **{total_files}** files, **{total_symbols}** symbols, "
+                    f"**{total_edges}** dependency edges"
+                )
+            top_repo_files = (
+                await db.repository_files.find({"repository_id": state["repository_id"]})
+                .sort("line_count", -1)
+                .limit(8)
+                .to_list(length=8)
+            )
+            for rf in top_repo_files:
+                notes.append(
+                    f"- Key file: `{rf['file_path']}` ({rf.get('language', 'text')}, {rf.get('line_count', 0)} lines)"
+                )
+
+        q_lower = state["question"].lower()
+        wants_commits = state["intent"] in {
+            "pull_request_review",
+            "bug_investigation",
+            "repository_understanding",
+        } or any(k in q_lower for k in ("commit", "author", "contributor", "history", "recent", "change", "who"))
+        if wants_commits:
+            recent_commits = (
+                await db.commits.find({"repository_id": state["repository_id"]})
+                .sort("committed_at", -1)
+                .limit(6)
+                .to_list(length=6)
+            )
+            for c in recent_commits:
+                msg_head = (c.get("message") or "").splitlines()[0][:100]
+                notes.append(
+                    f"- Commit `{c['commit_sha'][:7]}` by **{c.get('author_name', 'Unknown')}**: "
+                    f"{msg_head} (+{c.get('additions', 0)}/-{c.get('deletions', 0)})"
+                )
         return {"specialist_notes": notes}
 
     async def node_synthesize_answer(state: AgentState) -> dict:

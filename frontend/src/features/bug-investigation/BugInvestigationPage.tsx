@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bug, CheckCircle2, HelpCircle } from 'lucide-react';
+import { Bug, CheckCircle2, Download, HelpCircle } from 'lucide-react';
 
 import { MarkdownRenderer } from '@/components/common/MarkdownRenderer';
 import { Badge, Button, Card, EmptyState, Input } from '@/components/ui/primitives';
 import { repointelApi } from '@/services/repointel-api';
 import { useAppStore } from '@/stores/app-store';
+import { downloadMarkdownFile } from '@/utils/download';
 
 export function BugInvestigationPage() {
   const { activeRepoId } = useAppStore();
@@ -95,7 +96,35 @@ export function BugInvestigationPage() {
                 <h2 className="text-sm font-semibold text-primary">{report.title}</h2>
                 <p className="mt-0.5 font-mono text-xs text-secondary">{report.symptom_or_error}</p>
               </div>
-              <Badge tone="accent">{report.affected_files_json.length} affected files</Badge>
+              <div className="flex items-center gap-2">
+                <Badge tone="accent">{report.affected_files_json.length} affected files</Badge>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const md = [
+                      `# ${report.title}`,
+                      '',
+                      `**Symptom:** \`${report.symptom_or_error}\``,
+                      '',
+                      '## Confirmed Code References',
+                      ...report.confirmed_findings_json.map(
+                        (f) => `- \`${f.file_path}:${f.lines}\` — ${f.detail}`,
+                      ),
+                      '',
+                      '## Hypotheses & Verification Steps',
+                      ...report.hypotheses_json.map((h) => `- ${h.hypothesis}`),
+                      '',
+                      '## Summary',
+                      report.summary_markdown,
+                    ].join('\n');
+                    downloadMarkdownFile(`bug-report-${report.id}.md`, md);
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export MD
+                </Button>
+              </div>
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">

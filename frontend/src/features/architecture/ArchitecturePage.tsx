@@ -1,11 +1,12 @@
 import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
-import { Layers, Network } from 'lucide-react';
+import { Download, Layers, Network } from 'lucide-react';
 
 import { RepoTopologySphere3D } from '@/components/graphics/RepoTopologySphere3D';
-import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/primitives';
+import { Badge, Button, Card, EmptyState, Skeleton } from '@/components/ui/primitives';
 import { repointelApi } from '@/services/repointel-api';
 import { useAppStore } from '@/stores/app-store';
+import { downloadMarkdownFile } from '@/utils/download';
 
 export function ArchitecturePage() {
   const { activeRepoId } = useAppStore();
@@ -45,9 +46,44 @@ export function ArchitecturePage() {
       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
       className="space-y-6"
     >
-      <div>
-        <h1 className="text-xl font-semibold text-primary">Architecture intelligence</h1>
-        <p className="text-xs text-secondary">{data.summary}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-primary">Architecture intelligence</h1>
+          <p className="text-xs text-secondary">{data.summary}</p>
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            const md = [
+              '# Architecture Report',
+              '',
+              data.summary,
+              '',
+              '## Detected Layers',
+              ...Object.entries(data.layers).map(([layer, count]) => `- **${layer}**: ${count} module(s)`),
+              '',
+              '## Entry Points',
+              ...(data.entry_points.length
+                ? data.entry_points.map((ep) => `- \`${ep}\``)
+                : ['- None detected']),
+              '',
+              '## Top Connected Modules',
+              ...data.nodes
+                .slice()
+                .sort((a, b) => b.in_degree + b.out_degree - (a.in_degree + a.out_degree))
+                .slice(0, 25)
+                .map(
+                  (n) =>
+                    `- \`${n.id}\` (${n.layer}, ${n.language}) — in: ${n.in_degree}, out: ${n.out_degree}, complexity: ${n.complexity}`,
+                ),
+            ].join('\n');
+            downloadMarkdownFile(`architecture-report-repo-${activeRepoId}.md`, md);
+          }}
+        >
+          <Download className="h-3.5 w-3.5" />
+          Export MD
+        </Button>
       </div>
 
       {/* Interactive 3D Repository Dependency Graph */}

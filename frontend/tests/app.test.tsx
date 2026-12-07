@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { LoginPage } from '@/features/auth/LoginPage';
+import { CommitsPage } from '@/features/commits/CommitsPage';
 import { LandingPage } from '@/features/landing/LandingPage';
 import { OverviewPage } from '@/features/dashboard/OverviewPage';
 import { AppProvider } from '@/stores/app-store';
@@ -86,5 +87,98 @@ describe('REPOINTEL AI Frontend', () => {
     await waitFor(() => expect(screen.getByText('48')).toBeInTheDocument());
     expect(screen.getByText('185')).toBeInTheDocument();
     expect(screen.getByText('acme/repointel')).toBeInTheDocument();
+  });
+
+  it('switches connected repositories on CommitsPage and renders commit history', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/v1/repositories/2/commits')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 21,
+              repository_id: 2,
+              sha: 'def567890abcdef1234567890abcdef123456789',
+              author_name: 'alice',
+              author_email: 'alice@example.com',
+              message: 'Fix auth middleware token refresh',
+              committed_at: '2026-12-07T10:00:00Z',
+              additions: 24,
+              deletions: 6,
+              files_changed: 1,
+              changed_paths: ['app/auth.py'],
+              changed_files_detail: [
+                { filename: 'app/auth.py', status: 'modified', additions: 24, deletions: 6 },
+              ],
+              is_bug_fix: true,
+              html_url: 'https://github.com/beta/two/commit/def5678',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/repositories')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              full_name: 'alpha/one',
+              name: 'one',
+              github_owner: 'alpha',
+              description: 'First repo',
+              html_url: 'https://github.com/alpha/one',
+              default_branch: 'main',
+              active_branch: 'main',
+              is_private: false,
+              primary_language: 'Python',
+              stars_count: 1,
+              index_status: 'completed',
+              last_indexed_at: null,
+              last_indexed_commit: null,
+              last_error: null,
+              total_files: 10,
+              total_chunks: 20,
+              total_symbols: 12,
+              created_at: '2026-12-01T00:00:00Z',
+            },
+            {
+              id: 2,
+              full_name: 'beta/two',
+              name: 'two',
+              github_owner: 'beta',
+              description: 'Second repo',
+              html_url: 'https://github.com/beta/two',
+              default_branch: 'main',
+              active_branch: 'main',
+              is_private: false,
+              primary_language: 'TypeScript',
+              stars_count: 2,
+              index_status: 'completed',
+              last_indexed_at: null,
+              last_indexed_commit: null,
+              last_error: null,
+              total_files: 12,
+              total_chunks: 30,
+              total_symbols: 15,
+              created_at: '2026-12-02T00:00:00Z',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    renderWithProviders(<CommitsPage />);
+    const betaButton = await screen.findByRole('button', { name: 'beta/two' });
+    await user.click(betaButton);
+
+    expect(await screen.findByText(/Fix auth middleware token refresh/i)).toBeInTheDocument();
+    expect(screen.getByText('def5678')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ask AI/i })).toBeInTheDocument();
   });
 });

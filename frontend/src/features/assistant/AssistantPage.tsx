@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, FileCode2, Plus, Send, Square, Trash2 } from 'lucide-react';
 
@@ -18,6 +19,7 @@ const SUGGESTED_PROMPTS = [
 
 export function AssistantPage() {
   const { activeRepoId } = useAppStore();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [question, setQuestion] = useState('');
@@ -28,6 +30,7 @@ export function AssistantPage() {
   const [selectedSources, setSelectedSources] = useState<RetrievedSource[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const handledPromptRef = useRef<string | null>(null);
 
   const { data: conversations = [] } = useQuery({
     queryKey: ['conversations', activeRepoId],
@@ -53,6 +56,15 @@ export function AssistantPage() {
       setSelectedSources(lastAssistant.retrieved_sources);
     }
   }, [activeConversation]);
+
+  useEffect(() => {
+    const promptParam = searchParams.get('prompt')?.trim();
+    if (!promptParam || !activeRepoId || isStreaming) return;
+    if (handledPromptRef.current === promptParam) return;
+    handledPromptRef.current = promptParam;
+    setSearchParams({}, { replace: true });
+    void handleSend(promptParam);
+  }, [searchParams, activeRepoId, isStreaming, setSearchParams]);
 
   const handleSend = async (promptText?: string) => {
     const queryText = (promptText ?? question).trim();

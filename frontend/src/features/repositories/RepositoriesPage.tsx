@@ -22,6 +22,8 @@ export function RepositoriesPage() {
     queryFn: repointelApi.repositories.list,
   });
 
+  const activeRepo = repos.find((r) => r.id === activeRepoId) ?? null;
+
   const { data: indexHistory = [] } = useQuery({
     queryKey: ['index-status', activeRepoId],
     queryFn: () => repointelApi.repositories.indexStatus(activeRepoId!),
@@ -48,6 +50,8 @@ export function RepositoriesPage() {
       setFormError(null);
       setActiveRepoId(created.id);
       void queryClient.invalidateQueries({ queryKey: ['repositories'] });
+      void queryClient.invalidateQueries({ queryKey: ['repo-commits'] });
+      void queryClient.invalidateQueries({ queryKey: ['index-status'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics', 'overview'] });
     },
     onError: (err: Error) => {
@@ -61,6 +65,7 @@ export function RepositoriesPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['repositories'] });
       void queryClient.invalidateQueries({ queryKey: ['index-status', activeRepoId] });
+      void queryClient.invalidateQueries({ queryKey: ['repo-commits'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics', 'overview'] });
     },
   });
@@ -204,7 +209,7 @@ export function RepositoriesPage() {
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="sm"
                       disabled={indexMutation.isPending}
@@ -221,6 +226,14 @@ export function RepositoriesPage() {
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       Re-index changed
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={isSelected ? 'secondary' : 'ghost'}
+                      onClick={() => setActiveRepoId(repo.id)}
+                    >
+                      <GitCommitHorizontal className="h-3.5 w-3.5" />
+                      {isSelected ? 'Selected' : 'Show commits'}
                     </Button>
                   </div>
 
@@ -286,7 +299,7 @@ export function RepositoriesPage() {
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-primary">
               <GitCommitHorizontal className="h-4 w-4 text-accent" />
-              Recent GitHub commits ({recentCommits.length})
+              Recent GitHub commits{activeRepo ? ` · ${activeRepo.full_name}` : ''} ({recentCommits.length})
             </h2>
             <Link to="/app/commits" className="text-xs text-accent hover:underline">
               View all commits & diffs

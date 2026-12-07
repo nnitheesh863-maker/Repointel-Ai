@@ -96,7 +96,17 @@ export function CodeExplorerPage() {
             <div className="flex items-center gap-2">
               <Badge tone="neutral">{fileDetail.language}</Badge>
               <Badge tone="accent">complexity {fileDetail.complexity_score}</Badge>
-              <Button size="sm" variant="secondary" onClick={() => navigate('/app/assistant')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  navigate(
+                    `/app/assistant?prompt=${encodeURIComponent(
+                      `Explain what ${currentPath} does, its key functions/classes, and how it connects to the codebase.`,
+                    )}`,
+                  )
+                }
+              >
                 <Bot className="h-3.5 w-3.5" />
                 Ask AI
               </Button>

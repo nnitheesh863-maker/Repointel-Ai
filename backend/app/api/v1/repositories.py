@@ -43,8 +43,8 @@ async def list_repositories(
     return [RepositoryResponse.model_validate(r) for r in repos]
 
 
-def _normalize_repo_full_name(raw_value: str) -> str:
-    value = raw_value.strip().strip("/")
+def _extract_repo_and_branch(raw_value: str) -> tuple[str, str | None]:
+    value = raw_value.strip().split("?", 1)[0].split("#", 1)[0].strip().strip("/")
     for prefix in ("https://github.com/", "http://github.com/", "github.com/"):
         if value.lower().startswith(prefix):
             value = value[len(prefix) :]
@@ -54,7 +54,15 @@ def _normalize_repo_full_name(raw_value: str) -> str:
     parts = [p for p in value.split("/") if p]
     if len(parts) < 2:
         raise ValidationAppError("Repository must be in 'owner/repo' format or a GitHub repository URL")
-    return f"{parts[0]}/{parts[1]}"
+    branch_from_url: str | None = None
+    if len(parts) >= 4 and parts[2] == "tree":
+        branch_from_url = "/".join(parts[3:])
+    return f"{parts[0]}/{parts[1]}", branch_from_url
+
+
+def _normalize_repo_full_name(raw_value: str) -> str:
+    full_name, _ = _extract_repo_and_branch(raw_value)
+    return full_name
 
 
 @router.post("/connect", response_model=RepositoryDetailResponse, status_code=status.HTTP_201_CREATED)
@@ -63,7 +71,8 @@ async def connect_repository(
     current_user: CurrentUserDep,
     db: DbDep,
 ) -> RepositoryDetailResponse:
-    full_name = _normalize_repo_full_name(payload.full_name)
+    full_name, url_branch = _extract_repo_and_branch(payload.full_name)
+    requested_branch = payload.branch.strip() if payload.branch and payload.branch.strip() else url_branch
 
     existing = await db.repositories.find_one(
         {"owner_id": current_user["id"], "full_name": full_name}
@@ -79,7 +88,7 @@ async def connect_repository(
         resolved = Path(payload.local_path).resolve()
         if not resolved.exists() or not resolved.is_dir():
             raise ValidationAppError("Provided local_path does not exist or is not a directory")
-        default_branch = payload.branch or "main"
+        default_branch = requested_branch or "main"
         repo_doc = {
             "id": repo_id,
             "owner_id": current_user["id"],
@@ -128,7 +137,7 @@ async def connect_repository(
         try:
             meta = await gh.get_repository(full_name)
             branches = await gh.list_branches(meta.full_name)
-            active_branch = payload.branch or meta.default_branch
+            active_branch = requested_branch or meta.default_branch
             repo_doc = {
                 "id": repo_id,
                 "owner_id": current_user["id"],
@@ -191,7 +200,7 @@ async def connect_repository(
             branch_names = [b["name"] for b in branches]
             if not default_branch or default_branch not in branch_names:
                 default_branch = "main" if "main" in branch_names else branch_names[0]
-            active_branch = payload.branch or default_branch
+            active_branch = requested_branch or default_branch
             repo_doc = {
                 "id": repo_id,
                 "owner_id": current_user["id"],

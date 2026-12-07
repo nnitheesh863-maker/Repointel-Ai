@@ -9,6 +9,7 @@ from app.agents.graph import run_repository_agent
 from app.api.dependencies import CurrentUserDep, get_current_user
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.db.mongo import DbDep, next_id
+from app.ingestion.pipeline import run_repository_indexing
 from app.llm.provider import stream_answer_tokens
 from app.schemas.assistant import (
     AssistantChatRequest,
@@ -95,11 +96,38 @@ async def _persist_chat_exchange(
     }
     await db.messages.insert_one(user_msg_doc)
 
+    target_branch = payload.branch or conv["branch"]
+    if await db.code_chunks.count_documents({"repository_id": repo["id"]}) == 0:
+        idx_now = datetime.now(UTC)
+        job_doc = {
+            "id": await next_id(db, "indexing_jobs"),
+            "repository_id": repo["id"],
+            "branch": target_branch,
+            "commit_sha": None,
+            "status": "pending",
+            "progress_percent": 0,
+            "files_processed": 0,
+            "files_total": 0,
+            "chunks_created": 0,
+            "incremental": False,
+            "webhook_delivery_id": None,
+            "error_message": None,
+            "started_at": None,
+            "completed_at": None,
+            "created_at": idx_now,
+            "updated_at": idx_now,
+        }
+        await db.indexing_jobs.insert_one(job_doc)
+        try:
+            await run_repository_indexing(db, repo, job_doc, incremental=False)
+        except Exception:
+            pass
+
     state = await run_repository_agent(
         db=db,
         repository_id=repo["id"],
         question=payload.question.strip(),
-        branch=payload.branch or conv["branch"],
+        branch=target_branch,
         top_k=payload.top_k,
         provider_override=provider_override,
         model_override=model_override,

@@ -24,44 +24,88 @@ def _build_grounded_local_response(
 ) -> str:
     """Deterministic, citation-strict synthesis when no external cloud LLM key is configured."""
     chunks = packet.selected_chunks
-    if not chunks:
+    intent_title = intent.replace("_", " ").title()
+    if not chunks and not specialist_notes:
         return (
             "### Verified Findings\n"
-            "- No indexed repository chunks matched your query with sufficient confidence.\n\n"
+            "- No indexed repository chunks or repository metadata matched your query yet.\n\n"
             "### Hypotheses & Next Checks\n"
-            "- Trigger repository indexing or switch branches in the top navigation bar, then re-run your question."
+            "- Trigger **Full index** on the Repositories page or confirm the active branch matches your target repository, then re-run your question."
         )
 
     lines: list[str] = [
-        f"### Verified Findings ({intent.replace('_', ' ').title()})",
-        f"Analyzed **{len(chunks)}** retrieved code evidence blocks for: *{question.strip()}*",
-        "",
+        f"### Verified Findings ({intent_title})",
     ]
-    for chunk in chunks[:6]:
-        sym_label = f" (`{chunk.symbol_name}`)" if chunk.symbol_name else ""
-        preview_lines = [ln.strip() for ln in chunk.content.splitlines() if ln.strip()][:3]
-        preview = " | ".join(preview_lines)[:180]
+    if chunks:
+        distinct_files = list(dict.fromkeys(c.file_path for c in chunks))
+        named_symbols = [c.symbol_name for c in chunks if c.symbol_name][:6]
+        symbol_summary = (
+            f" covering symbols {', '.join(f'`{s}`' for s in dict.fromkeys(named_symbols))}"
+            if named_symbols
+            else ""
+        )
         lines.append(
-            f"- **`{chunk.file_path}:L{chunk.start_line}-L{chunk.end_line}`**{sym_label} "
-            f"[{chunk.retrieval_method}, score {chunk.rerank_score:.2f}]: `{preview}`"
+            f"Found **{len(chunks)}** grounded code blocks across **{len(distinct_files)}** files "
+            f"for *{question.strip()}*{symbol_summary}."
+        )
+        lines.append("")
+        for chunk in chunks[:6]:
+            sym_label = f" (`{chunk.symbol_name}`)" if chunk.symbol_name else ""
+            preview_lines = [ln.strip() for ln in chunk.content.splitlines() if ln.strip()][:3]
+            preview = " | ".join(preview_lines)[:180]
+            lines.append(
+                f"- **`{chunk.file_path}:L{chunk.start_line}-L{chunk.end_line}`**{sym_label} "
+                f"[{chunk.retrieval_method}, score {chunk.rerank_score:.2f}]: `{preview}`"
+            )
+    else:
+        lines.append(
+            f"No matching code chunks were indexed for *{question.strip()}*, "
+            "but repository metadata and commit history below were verified directly from the workspace store."
         )
 
     if specialist_notes:
-        lines.extend(["", "### Structural & Specialist Context", *specialist_notes])
+        lines.extend(["", "### Structural, Security & Commit Context", *specialist_notes])
 
-    top = chunks[0]
+    if chunks:
+        top = chunks[0]
+        lines.extend(
+            [
+                "",
+                "### Representative Evidence Snippet",
+                f"Primary match from `{top.file_path}:L{top.start_line}-L{top.end_line}`:",
+                f"```{top.language}",
+                "\n".join(top.content.splitlines()[:28]),
+                "```",
+            ]
+        )
+        secondary = next((c for c in chunks[1:] if c.file_path != top.file_path), None)
+        if secondary is not None:
+            lines.extend(
+                [
+                    f"Supporting match from `{secondary.file_path}:L{secondary.start_line}-L{secondary.end_line}`:",
+                    f"```{secondary.language}",
+                    "\n".join(secondary.content.splitlines()[:16]),
+                    "```",
+                ]
+            )
+
+    next_check_by_intent = {
+        "bug_investigation": "Trace the cited handler or validation path against recent commits and run the failing unit/integration test.",
+        "security_analysis": "Audit input sanitization, token verification, and permission checks in the cited security findings and auth dependencies.",
+        "dependency_analysis": "Inspect downstream callers linked in the dependency edges above before refactoring shared interfaces.",
+        "repository_understanding": "Open the top-cited entrypoint and router files in Code Explorer to follow request execution end-to-end.",
+        "pull_request_review": "Compare the modified files in the recent commits above with test coverage and high-churn modules.",
+    }
+    intent_tip = next_check_by_intent.get(
+        intent,
+        "Inspect the cited symbol definitions and callers in Code Explorer to trace full behavior.",
+    )
     lines.extend(
         [
             "",
-            "### Representative Evidence Snippet",
-            f"From `{top.file_path}:L{top.start_line}-L{top.end_line}`:",
-            f"```{top.language}",
-            "\n".join(top.content.splitlines()[:28]),
-            "```",
-            "",
             "### Hypotheses & Next Checks",
-            "- Verify runtime callers and downstream tests referencing the cited modules above; "
-            "external LLM synthesis is currently in local evidence-only mode (configure an API key in Settings for generative prose).",
+            f"- {intent_tip}",
+            "- Local grounded synthesis mode is active (configure an active cloud provider or verified Vercel AI Gateway key in Settings for generative prose).",
         ]
     )
     return "\n".join(lines)

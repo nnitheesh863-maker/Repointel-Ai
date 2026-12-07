@@ -179,3 +179,62 @@ async def test_end_to_end_indexing_rag_chat_streaming_security_ml_and_eval(
     )
     assert dup_hook.status_code == 200
     assert dup_hook.json()["status"] == "duplicate_ignored"
+
+
+def test_extract_repo_and_branch_from_github_links() -> None:
+    from app.api.v1.repositories import _extract_repo_and_branch
+
+    assert _extract_repo_and_branch("https://github.com/tiangolo/fastapi/tree/docs/fix?tab=readme") == (
+        "tiangolo/fastapi",
+        "docs/fix",
+    )
+    assert _extract_repo_and_branch("https://github.com/acme/sample-app.git") == (
+        "acme/sample-app",
+        None,
+    )
+    assert _extract_repo_and_branch("acme/sample-app") == ("acme/sample-app", None)
+
+
+@pytest.mark.asyncio
+async def test_assistant_auto_indexes_connected_unindexed_repository(
+    client: AsyncClient, sample_repo_dir
+) -> None:
+    user = (
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": "autoindex@repointel.dev", "full_name": "Auto Index", "password": "StrongPassword123!"},
+        )
+    ).json()
+    headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+    conn = await client.post(
+        "/api/v1/repositories/connect",
+        headers=headers,
+        json={
+            "full_name": "https://github.com/acme/auto-app/tree/feature-x",
+            "local_path": str(sample_repo_dir),
+        },
+    )
+    assert conn.status_code == 201
+    repo = conn.json()
+    assert repo["full_name"] == "acme/auto-app"
+    assert repo["active_branch"] == "feature-x"
+    assert repo["total_chunks"] == 0
+
+    chat = await client.post(
+        "/api/v1/assistant/chat",
+        headers=headers,
+        json={
+            "repository_id": repo["id"],
+            "question": "Which module is responsible for loading attendance?",
+        },
+    )
+    assert chat.status_code == 200
+    msg = chat.json()["assistant_message"]
+    assert "Verified Findings" in msg["content"]
+    assert any("attendance_loader.py" in s["file_path"] for s in msg["retrieved_sources"])
+
+    refreshed = (await client.get(f"/api/v1/repositories/{repo['id']}", headers=headers)).json()
+    assert refreshed["index_status"] == "completed"
+    assert refreshed["total_chunks"] >= 5
+
