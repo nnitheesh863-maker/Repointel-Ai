@@ -31,12 +31,28 @@ export const tokenStorage = {
 };
 
 export function getApiBaseUrl(): string {
-  const trimmed = API_BASE_URL.trim().replace(/\/$/, '');
+  const trimmed = API_BASE_URL.trim().replace(/\/+$/, '');
   if (!trimmed || trimmed === '/api/v1') return '/api/v1';
-  if (trimmed.startsWith('http') && !trimmed.endsWith('/api/v1')) {
-    return `${trimmed}/api/v1`;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.pathname === '' ||
+        parsed.pathname === '/' ||
+        /^\/api(?:\/v\d*)?\/?$/i.test(parsed.pathname)
+      ) {
+        return `${parsed.origin}/api/v1`;
+      }
+      const cleanedPath = parsed.pathname.replace(/\/api(?:\/v\d*)?\/?$/i, '');
+      return `${parsed.origin}${cleanedPath}/api/v1`;
+    } catch {
+      // Fall through to simple normalization
+    }
   }
-  return trimmed;
+  if (/\/api(?:\/v\d*)?$/i.test(trimmed)) {
+    return trimmed.replace(/\/api(?:\/v\d*)?$/i, '/api/v1');
+  }
+  return trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
 }
 
 let refreshPromise: Promise<boolean> | null = null;
