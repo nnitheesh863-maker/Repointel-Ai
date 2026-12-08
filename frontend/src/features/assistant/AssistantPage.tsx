@@ -59,6 +59,12 @@ export function AssistantPage() {
     enabled: Boolean(activeRepoId),
   });
 
+  const { data: aiStatus } = useQuery({
+    queryKey: ['assistant-status'],
+    queryFn: () => repointelApi.assistant.status(false),
+    staleTime: 30_000,
+  });
+
   const { data: activeConversation } = useQuery({
     queryKey: ['conversation', conversationId],
     queryFn: () => repointelApi.assistant.getConversation(conversationId!),
@@ -235,13 +241,26 @@ export function AssistantPage() {
               <div className="text-[10px] text-secondary">Hybrid Graph + RAG Evidence Engine</div>
             </div>
           </div>
-          {conversationId && (
-            <Button size="sm" variant="ghost" onClick={handleClear}>
-              <Trash2 className="h-3.5 w-3.5" />
-              Clear
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {aiStatus && (
+              <Badge tone={aiStatus.healthy ? 'signal' : 'warn'}>
+                {aiStatus.healthy ? `${aiStatus.provider} active` : 'local fallback'}
+              </Badge>
+            )}
+            {conversationId && (
+              <Button size="sm" variant="ghost" onClick={handleClear}>
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear
+              </Button>
+            )}
+          </div>
         </div>
+
+        {aiStatus && !aiStatus.healthy && aiStatus.provider !== 'local_synthesizer' && (
+          <div className="border-b border-warn/30 bg-warn/10 px-4 py-2 text-[11px] text-warn">
+            Upstream LLM ({aiStatus.provider}) fallback active: {aiStatus.detail}
+          </div>
+        )}
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           {messages.length === 0 && !isStreaming && (

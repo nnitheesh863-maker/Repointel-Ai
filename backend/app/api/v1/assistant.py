@@ -10,7 +10,7 @@ from app.api.dependencies import CurrentUserDep, get_current_user
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.db.mongo import DbDep, next_id
 from app.ingestion.pipeline import run_repository_indexing
-from app.llm.provider import stream_answer_tokens
+from app.llm.provider import get_llm_status, stream_answer_tokens
 from app.schemas.assistant import (
     AssistantChatRequest,
     AssistantChatResponse,
@@ -185,6 +185,18 @@ async def _persist_chat_exchange(
     return conv, user_msg_doc, assistant_msg_doc
 
 
+@router.get("/status")
+async def get_assistant_status(
+    current_user: CurrentUserDep,
+    probe: bool = False,
+) -> dict[str, Any]:
+    return await get_llm_status(
+        provider_override=current_user.get("llm_provider_override"),
+        model_override=current_user.get("llm_model_override"),
+        probe=probe,
+    )
+
+
 @router.post("/chat", response_model=AssistantChatResponse)
 async def chat_with_repository(
     payload: AssistantChatRequest,
@@ -213,14 +225,19 @@ async def stream_chat_with_repository(
     db: DbDep,
 ) -> AsyncIterable[ServerSentEvent]:
     yield ServerSentEvent(event="status", data={"stage": "retrieving_and_verifying"})
-    conv, user_msg, assistant_msg = await _persist_chat_exchange(
-        db,
-        user_id=current_user["id"],
-        payload=payload,
-        provider_override=current_user.get("llm_provider_override"),
-        model_override=current_user.get("llm_model_override"),
-        embedding_override=current_user.get("embedding_provider_override"),
-    )
+    try:
+        conv, user_msg, assistant_msg = await _persist_chat_exchange(
+            db,
+            user_id=current_user["id"],
+            payload=payload,
+            provider_override=current_user.get("llm_provider_override"),
+            model_override=current_user.get("llm_model_override"),
+            embedding_override=current_user.get("embedding_provider_override"),
+        )
+    except Exception as exc:
+        detail = getattr(exc, "detail", str(exc)) or "Failed to generate assistant response"
+        yield ServerSentEvent(event="error", data={"detail": detail})
+        return
 
     yield ServerSentEvent(
         event="metadata",

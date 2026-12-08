@@ -31,12 +31,17 @@ export const tokenStorage = {
 };
 
 export function getApiBaseUrl(): string {
-  return API_BASE_URL.replace(/\/$/, '');
+  const trimmed = API_BASE_URL.trim().replace(/\/$/, '');
+  if (!trimmed || trimmed === '/api/v1') return '/api/v1';
+  if (trimmed.startsWith('http') && !trimmed.endsWith('/api/v1')) {
+    return `${trimmed}/api/v1`;
+  }
+  return trimmed;
 }
 
 let refreshPromise: Promise<boolean> | null = null;
 
-async function attemptTokenRefresh(): Promise<boolean> {
+export async function attemptTokenRefresh(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
   const refresh = tokenStorage.getRefresh();
   if (!refresh) return false;

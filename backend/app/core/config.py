@@ -1,8 +1,9 @@
+import json
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -34,7 +35,11 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 120
     max_request_body_bytes: int = 5 * 1024 * 1024
 
-    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    cors_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+    cors_origin_regex: str = r"https://.*\.vercel\.app"
 
     github_client_id: str = ""
     github_client_secret: str = ""
@@ -61,7 +66,15 @@ class Settings(BaseSettings):
     @classmethod
     def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
         if isinstance(value, str):
-            return [origin.strip() for origin in value.split(",") if origin.strip()]
+            trimmed = value.strip()
+            if trimmed.startswith("["):
+                try:
+                    loaded = json.loads(trimmed)
+                    if isinstance(loaded, list):
+                        return [str(origin).strip() for origin in loaded if str(origin).strip()]
+                except json.JSONDecodeError:
+                    pass
+            return [origin.strip() for origin in trimmed.split(",") if origin.strip()]
         return value
 
 

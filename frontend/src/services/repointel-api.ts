@@ -75,6 +75,15 @@ export const repointelApi = {
   },
 
   assistant: {
+    status: (probe = false) =>
+      apiRequest<{
+        provider: string;
+        model: string;
+        key_configured: boolean;
+        mode: string;
+        healthy: boolean;
+        detail: string;
+      }>(`/assistant/status${probe ? '?probe=true' : ''}`),
     conversations: (repositoryId?: number) =>
       apiRequest<Conversation[]>(
         repositoryId ? `/assistant/conversations?repository_id=${repositoryId}` : '/assistant/conversations',

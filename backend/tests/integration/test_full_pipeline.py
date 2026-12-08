@@ -394,5 +394,29 @@ async def test_nlp_chatgpt_synthesizer_handles_greetings_and_natural_questions()
     assert "Key Code Reference" not in qa["final_answer"]
 
 
+@pytest.mark.asyncio
+async def test_cors_env_parsing_and_assistant_status_endpoint(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.config import Settings
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.vercel.app,http://localhost:5173")
+    parsed = Settings()
+    assert parsed.cors_origins == ["https://app.vercel.app", "http://localhost:5173"]
+
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "status@repointel.dev", "full_name": "Status Check", "password": "StrongPassword123!"},
+    )
+    assert reg.status_code == 201
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    status_resp = await client.get("/api/v1/assistant/status", headers=headers)
+    assert status_resp.status_code == 200
+    body = status_resp.json()
+    assert "provider" in body
+    assert "mode" in body
+    assert "detail" in body
+
+
 
 
