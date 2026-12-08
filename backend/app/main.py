@@ -63,7 +63,18 @@ def create_app() -> FastAPI:
             content={"detail": "Internal server error. Check server logs for details."},
         )
 
+    @app.get("/", tags=["health"])
+    async def root_status() -> dict[str, str]:
+        return {
+            "status": "ok",
+            "service": settings.app_name,
+            "api_prefix": settings.api_v1_prefix,
+            "health": "/health",
+            "docs": "/docs",
+        }
+
     @app.get("/health", tags=["health"])
+    @app.get("/healthz", tags=["health"])
     async def health_check() -> dict[str, str]:
         return {"status": "ok", "service": settings.app_name, "database": "mongodb_atlas"}
 

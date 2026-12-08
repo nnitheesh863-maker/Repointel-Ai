@@ -10,6 +10,14 @@ from app.api.v1.repositories import router as repositories_router
 from app.api.v1.repositories import webhook_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
+
+
+@api_v1_router.get("", tags=["health"])
+@api_v1_router.get("/health", tags=["health"])
+async def api_v1_health() -> dict[str, str]:
+    return {"status": "ok", "version": "v1"}
+
+
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(repositories_router)
 api_v1_router.include_router(webhook_router)

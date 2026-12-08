@@ -409,6 +409,9 @@ async def test_cors_env_parsing_and_assistant_status_endpoint(
         json={"email": "status@repointel.dev", "full_name": "Status Check", "password": "StrongPassword123!"},
     )
     assert reg.status_code == 201
+    for path in ("/", "/health", "/healthz", "/api/v1", "/api/v1/health"):
+        ok = await client.get(path)
+        assert ok.status_code == 200
     headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
     status_resp = await client.get("/api/v1/assistant/status", headers=headers)
     assert status_resp.status_code == 200
