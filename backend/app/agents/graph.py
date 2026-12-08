@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Any, TypedDict
 
@@ -29,6 +30,24 @@ class AgentState(TypedDict):
     latency_ms: float
 
 
+_NLP_SYNONYM_MAP: dict[str, str] = {
+    "login": "auth authenticate token password session user",
+    "signin": "auth authenticate token password session user",
+    "signup": "register user account create",
+    "register": "register user account create",
+    "database": "mongo collection database document query insert",
+    "db": "mongo collection database document query",
+    "api": "router endpoint get post patch delete fastapi",
+    "endpoint": "router api fastapi request response",
+    "commit": "commit sha author git diff history",
+    "history": "commit sha author git timeline",
+    "ui": "tsx react component page render",
+    "frontend": "tsx react component router page",
+    "run": "uvicorn npm vite setup readme env",
+    "install": "requirements package readme setup",
+}
+
+
 def classify_question_intent(question: str) -> str:
     q = question.lower()
     if any(w in q for w in ("bug", "error", "fail", "exception", "traceback", "broken", "crash", "why is")):
@@ -37,7 +56,20 @@ def classify_question_intent(question: str) -> str:
         return "security_analysis"
     if any(w in q for w in ("depend", "import", "affect", "impact", "call", "communicate")):
         return "dependency_analysis"
-    if any(w in q for w in ("architecture", "overview", "structure", "layer", "how does")):
+    if any(
+        w in q
+        for w in (
+            "architecture",
+            "overview",
+            "structure",
+            "layer",
+            "how does",
+            "what does this",
+            "what is this",
+            "tell me about",
+            "summary",
+        )
+    ):
         return "repository_understanding"
     if any(w in q for w in ("pull request", "pr ", "diff", "risky change")):
         return "pull_request_review"
@@ -53,8 +85,10 @@ def rewrite_query_for_code(question: str, intent: str) -> str:
         "pull_request_review": "diff modified test risk",
         "code_search": "",
     }
+    words = [w.strip("?!.,\"'`") for w in question.lower().split()]
+    nlp_terms = [_NLP_SYNONYM_MAP[w] for w in words if w in _NLP_SYNONYM_MAP]
     extra = expansions.get(intent, "")
-    return f"{question} {extra}".strip()
+    return f"{question} {extra} {' '.join(nlp_terms)}".strip()
 
 
 async def run_repository_agent(
@@ -69,7 +103,6 @@ async def run_repository_agent(
 ) -> AgentState:
     """Execute the controlled LangGraph repository intelligence workflow with bounded steps."""
     started = time.perf_counter()
-    max_iterations = 3
 
     async def node_classify_intent(state: AgentState) -> dict:
         intent = classify_question_intent(state["question"])
@@ -96,8 +129,10 @@ async def run_repository_agent(
 
     async def node_specialist_tools(state: AgentState) -> dict:
         notes: list[str] = []
-        top_files = [c.file_path for c in state["retrieved_chunks"][:4]]
-        if state["intent"] in {"dependency_analysis", "bug_investigation", "repository_understanding"} and top_files:
+        top_files = [c.file_path for c in state["retrieved_chunks"][:3]]
+        q_lower = state["question"].lower()
+
+        if state["intent"] == "dependency_analysis" and top_files:
             edges = await db.dependency_edges.find(
                 {
                     "repository_id": state["repository_id"],
@@ -106,7 +141,7 @@ async def run_repository_agent(
                         {"target_file_path": {"$in": top_files}},
                     ],
                 }
-            ).to_list(length=10)
+            ).to_list(length=5)
             for edge in edges:
                 target = edge.get("target_file_path") or edge["target_path_or_module"]
                 notes.append(f"- Dependency edge: `{edge['source_file_path']}` -> `{target}` ({edge['edge_type']})")
@@ -114,7 +149,7 @@ async def run_repository_agent(
         if state["intent"] == "security_analysis":
             findings = await db.security_findings.find(
                 {"repository_id": state["repository_id"]}
-            ).to_list(length=6)
+            ).to_list(length=5)
             for f in findings:
                 notes.append(
                     f"- Static security finding [{f['severity'].upper()} {f.get('cwe_id')}]: "
@@ -127,37 +162,44 @@ async def run_repository_agent(
             total_edges = await db.dependency_edges.count_documents({"repository_id": state["repository_id"]})
             if total_files:
                 notes.append(
-                    f"- Repository index totals: **{total_files}** files, **{total_symbols}** symbols, "
+                    f"- Repository index: **{total_files}** files, **{total_symbols}** symbols, "
                     f"**{total_edges}** dependency edges"
                 )
             top_repo_files = (
                 await db.repository_files.find({"repository_id": state["repository_id"]})
                 .sort("line_count", -1)
-                .limit(8)
-                .to_list(length=8)
+                .limit(4)
+                .to_list(length=4)
             )
             for rf in top_repo_files:
+                rf_path = rf.get("path") or rf.get("file_path") or "unknown"
                 notes.append(
-                    f"- Key file: `{rf['file_path']}` ({rf.get('language', 'text')}, {rf.get('line_count', 0)} lines)"
+                    f"- Key file: `{rf_path}` ({rf.get('language', 'text')}, {rf.get('line_count', 0)} lines)"
                 )
 
-        q_lower = state["question"].lower()
-        wants_commits = state["intent"] in {
-            "pull_request_review",
-            "bug_investigation",
-            "repository_understanding",
-        } or any(k in q_lower for k in ("commit", "author", "contributor", "history", "recent", "change", "who"))
+        wants_commits = state["intent"] == "pull_request_review" or any(
+            k in q_lower for k in ("commit", "author", "contributor", "history", "recent", "who changed", "who made")
+        )
         if wants_commits:
+            sha_matches = re.findall(r"\b[0-9a-f]{6,40}\b", q_lower)
             recent_commits = (
                 await db.commits.find({"repository_id": state["repository_id"]})
                 .sort("committed_at", -1)
-                .limit(6)
-                .to_list(length=6)
+                .limit(20 if sha_matches else 3)
+                .to_list(length=20 if sha_matches else 3)
             )
+            if sha_matches:
+                matched = [
+                    c
+                    for c in recent_commits
+                    if any(str(c.get("sha") or "").lower().startswith(s) for s in sha_matches)
+                ]
+                recent_commits = matched[:3] if matched else recent_commits[:2]
             for c in recent_commits:
                 msg_head = (c.get("message") or "").splitlines()[0][:100]
+                sha_short = str(c.get("sha") or "")[:7] or "unknown"
                 notes.append(
-                    f"- Commit `{c['commit_sha'][:7]}` by **{c.get('author_name', 'Unknown')}**: "
+                    f"- Commit `{sha_short}` by **{c.get('author_name', 'Unknown')}**: "
                     f"{msg_head} (+{c.get('additions', 0)}/-{c.get('deletions', 0)})"
                 )
         return {"specialist_notes": notes}
@@ -185,11 +227,6 @@ async def run_repository_agent(
         elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
         return {"citation_check": check, "final_answer": final, "latency_ms": elapsed_ms}
 
-    def route_after_verify(state: AgentState) -> str:
-        if state["iterations"] >= max_iterations:
-            return "specialist"
-        return "specialist"
-
     graph = StateGraph(AgentState)
     graph.add_node("classify", node_classify_intent)
     graph.add_node("rewrite", node_rewrite_query)
@@ -203,7 +240,7 @@ async def run_repository_agent(
     graph.add_edge("classify", "rewrite")
     graph.add_edge("rewrite", "retrieve")
     graph.add_edge("retrieve", "verify")
-    graph.add_conditional_edges("verify", route_after_verify, {"specialist": "specialist"})
+    graph.add_edge("verify", "specialist")
     graph.add_edge("specialist", "synthesize")
     graph.add_edge("synthesize", "validate")
     graph.add_edge("validate", END)

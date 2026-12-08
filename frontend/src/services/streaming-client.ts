@@ -14,7 +14,11 @@ export interface StreamCallbacks {
   onStatus?: (stage: string) => void;
   onMetadata?: (meta: StreamMetadataPayload) => void;
   onToken: (delta: string) => void;
-  onDone?: (payload: { conversation_id: number; assistant_message_id: number }) => void;
+  onDone?: (payload: {
+    conversation_id: number;
+    user_message_id?: number;
+    assistant_message_id: number;
+  }) => void;
   onError?: (err: Error) => void;
 }
 

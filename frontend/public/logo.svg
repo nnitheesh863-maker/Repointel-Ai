@@ -1,8 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
-  <rect x="2" y="2" width="32" height="32" rx="8" fill="#11141B" stroke="#2B3447" stroke-width="1.5"/>
-  <path d="M11 11.5L18 8L25 11.5V19.5L18 28L11 19.5V11.5Z" stroke="#3B82F6" stroke-width="1.75" stroke-linejoin="round"/>
-  <circle cx="18" cy="15.5" r="2.5" fill="#10B981"/>
-  <path d="M18 18V24" stroke="#94A3B8" stroke-width="1.5" stroke-linecap="round"/>
-  <circle cx="13.5" cy="13.5" r="1.3" fill="#3B82F6"/>
-  <circle cx="22.5" cy="13.5" r="1.3" fill="#3B82F6"/>
+  <defs>
+    <linearGradient id="glass-logo-grad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="50%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="32" height="32" rx="10" fill="#142648" stroke="#7DD3FC" stroke-opacity="0.6" stroke-width="1.5"/>
+  <path d="M11 11.5L18 8L25 11.5V19.5L18 28L11 19.5V11.5Z" fill="rgba(255,255,255,0.12)" stroke="url(#glass-logo-grad)" stroke-width="1.8" stroke-linejoin="round"/>
+  <circle cx="18" cy="15.5" r="2.6" fill="#38BDF8"/>
+  <path d="M18 18.5V24" stroke="#C084FC" stroke-width="1.5" stroke-linecap="round"/>
+  <circle cx="13.5" cy="13.5" r="1.4" fill="#A855F7"/>
+  <circle cx="22.5" cy="13.5" r="1.4" fill="#38BDF8"/>
 </svg>

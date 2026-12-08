@@ -235,6 +235,13 @@ export interface PullRequestItem {
   additions: number;
   deletions: number;
   changed_files_count: number;
+  changed_files_json?: Array<{
+    filename?: string;
+    status?: string;
+    additions?: number;
+    deletions?: number;
+    patch?: string;
+  }> | null;
   summary_markdown?: string | null;
   risk_score?: number | null;
   risk_category?: string | null;

@@ -107,7 +107,7 @@ export function RiskAnalyticsPage() {
                   ['PR-AUC', metrics.pr_auc],
                   ['Brier Score', metrics.brier_score],
                 ].map(([label, val]) => (
-                  <div key={String(label)} className="rounded border border-subtle bg-canvas p-3">
+                  <div key={String(label)} className="glass-subcard rounded-xl p-3">
                     <div className="text-[11px] text-secondary">{String(label)}</div>
                     <div className="mt-1 font-mono text-base font-semibold text-primary">
                       {String(val ?? '-')}
@@ -147,7 +147,7 @@ export function RiskAnalyticsPage() {
               {predictions.slice(0, 20).map((pred) => (
                 <div
                   key={pred.id}
-                  className="rounded-md border border-subtle bg-canvas p-3 space-y-2"
+                  className="glass-subcard space-y-2 rounded-xl p-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-xs font-semibold text-primary">

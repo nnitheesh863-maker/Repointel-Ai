@@ -113,7 +113,7 @@ export function CodeExplorerPage() {
             </div>
           )}
         </div>
-        <div className="flex-1 overflow-auto bg-canvas p-3 font-mono text-xs">
+        <div className="flex-1 overflow-auto bg-elevated/35 p-3 font-mono text-xs backdrop-blur-sm">
           {fileDetail ? (
             <table className="w-full border-collapse">
               <tbody>
@@ -142,7 +142,7 @@ export function CodeExplorerPage() {
           ) : (
             <div className="space-y-1.5">
               {fileSymbols.map((sym) => (
-                <div key={sym.id} className="rounded border border-subtle bg-canvas p-2 text-xs">
+                <div key={sym.id} className="glass-subcard rounded-xl p-2.5 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-medium text-primary">{sym.name}</span>
                     <Badge tone="neutral">{sym.kind}</Badge>
@@ -178,7 +178,7 @@ export function CodeExplorerPage() {
                       );
                     }
                   }}
-                  className="w-full rounded border border-subtle bg-canvas p-2 text-left font-mono text-[11px] hover:border-strong disabled:opacity-70"
+                  className="glass-subcard w-full rounded-xl p-2.5 text-left font-mono text-[11px] hover:border-strong disabled:opacity-70"
                 >
                   <div className="truncate text-primary">{edge.target_path_or_module}</div>
                   <div className="text-[10px] text-secondary">

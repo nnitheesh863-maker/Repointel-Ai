@@ -97,12 +97,13 @@ export function SettingsPage() {
             <select
               value={llmProvider}
               onChange={(e) => setLlmProvider(e.target.value)}
-              className="w-full rounded-md border border-subtle bg-canvas px-3 py-2 text-sm text-primary"
+              className="w-full rounded-xl border border-subtle bg-elevated px-3.5 py-2 text-sm text-primary backdrop-blur-md"
             >
               <option value="vercel_gateway">vercel_gateway (AI Gateway)</option>
               <option value="local_synthesizer">local_synthesizer (evidence-only)</option>
               <option value="openai">openai</option>
               <option value="anthropic">anthropic</option>
+              <option value="gemini">gemini</option>
               <option value="ollama">ollama (local)</option>
             </select>
           </div>
@@ -115,7 +116,7 @@ export function SettingsPage() {
             <select
               value={embeddingProvider}
               onChange={(e) => setEmbeddingProvider(e.target.value)}
-              className="w-full rounded-md border border-subtle bg-canvas px-3 py-2 text-sm text-primary"
+              className="w-full rounded-xl border border-subtle bg-elevated px-3.5 py-2 text-sm text-primary backdrop-blur-md"
             >
               <option value="local_tfidf">local_tfidf (deterministic 384d)</option>
               <option value="sentence_transformers">sentence_transformers</option>

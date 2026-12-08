@@ -27,7 +27,6 @@ def validate_response_citations(
             confidence_label="insufficient_evidence",
         )
 
-    valid_paths = {c.file_path for c in retrieved_chunks}
     found_matches = _CITATION_RE.findall(response_text)
     valid: list[str] = []
     hallucinated: list[str] = []
@@ -40,7 +39,7 @@ def validate_response_citations(
             c.file_path == path and c.start_line <= end_line + 5 and c.end_line >= start_line - 5
             for c in retrieved_chunks
         )
-        if matched or path in valid_paths:
+        if matched:
             if ref not in valid:
                 valid.append(ref)
         else:

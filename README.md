@@ -1,48 +1,54 @@
 # REPOINTEL AI
 
-REPOINTEL AI is a full-stack repository intelligence platform that helps developers understand, search, debug, and track GitHub repositories with verified code citations instead of guesswork.
+REPOINTEL AI is a full-stack repository intelligence platform that helps developers explore, query, debug, and track GitHub repositories with verified code citations instead of guesswork.
 
-Connect a public GitHub URL (including branch links like `https://github.com/owner/repo/tree/branch`) or a local directory, browse its commit history and contributors, ask questions against the codebase, inspect module architecture in 3D, trace bugs, and run defect-risk predictions.
+Connect any public GitHub URL (including branch links like `https://github.com/owner/repo/tree/branch`) or a local directory, inspect commit history and contributors, ask questions against the indexed codebase, visualize module dependencies in 3D, trace bugs, and run explainable defect-risk scoring.
 
 ---
 
-## What It Does
+## Key Features
 
 - **Grounded AI Assistant (`/app/assistant`)**
-  - Uses a controlled LangGraph workflow (intent classification, query expansion, hybrid retrieval, untrusted-code isolation, specialist context lookup, and strict `file_path:Lstart-Lend` citation validation).
-  - Automatically indexes a connected repository on your first question if you have not run a manual full index yet.
-  - Supports streaming Server-Sent Events (SSE) responses, multi-provider keys (Vercel AI Gateway, OpenAI, Anthropic, Gemini, Ollama), and a built-in deterministic local synthesizer when no external LLM key is active.
-  - Clearly separates **Verified Findings** from **Hypotheses & Next Checks**.
+  - Controlled LangGraph workflow: intent classification, query expansion, hybrid retrieval, untrusted-code isolation, specialist context (dependencies, security findings, repository structure, and recent commits), LLM synthesis, and `file_path:Lstart-Lend` line-span citation validation.
+  - Auto-indexes newly connected repositories when you ask your first question so you do not get empty responses on unindexed repos.
+  - Streams tokens over Server-Sent Events (SSE) and supports `vercel_gateway`, `openai`, `anthropic`, `gemini`, `ollama`, and a built-in `local_synthesizer` fallback when no external key is active.
 
 - **GitHub Commits & Change History (`/app/commits`)**
-  - Automatically syncs recent commits when you connect a repository.
-  - Switch between connected repositories in one click or paste another GitHub link directly on the Commits page to connect and inspect its history immediately.
-  - Visualizes commits by contributor, daily commit/bug-fix activity, line churn (`+additions` / `-deletions`), most-changed files, and per-commit file diffs.
-  - Includes an **Ask AI** shortcut on every commit to jump straight to the assistant with a pre-filled commit question.
+  - Syncs recent commits automatically upon repository connection.
+  - Switch across connected repositories or connect another GitHub URL directly from the Commits view to inspect its history right away.
+  - Charts commits per contributor, daily commit/bug-fix activity, line churn (`+additions` / `-deletions`), most-changed files, and expanded file-level diffs.
+  - One-click **Ask AI** shortcut on every commit opens the assistant pre-loaded with that commit's context.
 
 - **Code Explorer & 3D Architecture (`/app/code-explorer`, `/app/architecture`, `/app/dependencies`)**
-  - Parses `Python`, `TypeScript`, `TSX`, and `JavaScript` files with Tree-sitter to extract functions, classes, methods, interfaces, complexity scores, and import edges.
-  - Renders an interactive 3D module dependency graph alongside detected architectural layers and entry points.
-  - Lets you jump from any source file straight into **Ask AI** or export an Architecture Markdown report.
+  - Parses `Python`, `TypeScript`, `TSX`, and `JavaScript` files with Tree-sitter to extract functions, classes, methods, interfaces, complexity scores, and import relationships.
+  - Visualizes internal module coupling in an interactive 3D topology graph alongside detected architectural layers and entry points, with `.md` architecture export.
 
 - **Bug Investigation, Security, PR Review & ML Risk (`/app/bug-investigation`, `/app/security`, `/app/pull-requests`, `/app/risk-analytics`)**
-  - Trace error messages and stack traces to affected files and export investigation reports as `.md` files.
-  - Run static security checks, PR blast-radius reviews, and temporal-split Scikit-learn defect-risk scoring (with honest baseline notices when commit history is small).
+  - Matches stack traces and error descriptions to indexed modules and dependency neighbors, with one-click Markdown report download.
+  - Runs static security checks, pull-request blast-radius analysis, and temporal-split Scikit-learn Random Forest + Logistic Regression defect-risk scoring (using exact per-file commit churn when available and transparently falling back to structural complexity baseline when commit history is limited).
 
 - **RAG Evaluation Center (`/app/evaluation`)**
-  - Benchmark retrieval and answer quality with Recall@K, MRR, citation accuracy, and latency metrics.
+  - Benchmarks retrieval Recall@K, MRR, citation accuracy, faithfulness, correctness, and latency per repository.
 
 ---
 
-## Tech Stack
+## Architecture & RAG Pipeline
 
-| Layer | Technologies |
-| --- | --- |
-| **Backend** | Python 3.12, FastAPI, Pydantic v2, LangGraph, Tree-sitter, Scikit-learn, `rank-bm25`, `httpx` |
-| **Database** | MongoDB Atlas (`pymongo` / `motor` async driver) |
-| **Auth & Security** | JWT access + refresh tokens, Argon2 password hashing (`pwdlib`), Fernet secret encryption |
-| **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, React Router, Recharts, Three.js, Framer Motion |
-| **Testing** | `pytest`, `pytest-asyncio`, `ruff`, Vitest, React Testing Library |
+```text
+User Question / Repo Action
+        │
+        ▼
+React + Vite Frontend (:5173, /api proxy)
+        │  JWT Bearer Auth + SSE / REST
+        ▼
+FastAPI Backend (:8000, /api/v1)
+  ├── Ingestion & Code Intelligence ──► Tree-sitter AST + Security Scan + Imports
+  ├── Hybrid RAG Retriever          ──► 384-d Embeddings + BM25 + Symbol + Dependency Boost
+  ├── Prompt Injection Guard        ──► Escapes XML delimiters & strips override attempts
+  ├── LangGraph Agent & Provider    ──► Grounded Synthesis + Line-Span Citation Verifier
+  ├── Explainable ML Risk Engine    ──► Temporal-Split Random Forest + Logistic Regression
+  └── MongoDB Atlas (pymongo/motor) ──► Users, Repos, Commits, Chunks, Symbols, Edges, Runs
+```
 
 ---
 
@@ -52,27 +58,33 @@ Connect a public GitHub URL (including branch links like `https://github.com/own
 repointel-ai/
 ├── backend/
 │   ├── app/
-│   │   ├── agents/             # LangGraph Q&A workflow & specialist context
-│   │   ├── api/v1/             # Auth, repositories, commits, assistant, security, analytics
-│   │   ├── code_intelligence/  # Tree-sitter parser, symbol & dependency graph builders
-│   │   ├── core/               # Settings, JWT, encryption, logging, error handling
-│   │   ├── db/                 # MongoDB Atlas client & index/counter helpers
-│   │   ├── ingestion/          # Repo cloning, commit sync & incremental indexing pipeline
-│   │   ├── integrations/       # GitHub REST client & webhooks
-│   │   ├── llm/                # Provider routing + grounded local synthesizer
-│   │   ├── ml/                 # Explainable defect-risk predictor
-│   │   └── rag/                # Hybrid retriever, context sanitization & citation verifier
-│   └── tests/                  # Integration, security & unit tests
+│   │   ├── agents/             # LangGraph workflow & specialist DB context
+│   │   ├── api/v1/             # Auth, repositories, commits, assistant, explorer, PRs, analytics
+│   │   ├── code_intelligence/  # Tree-sitter parser, semantic chunker, security & dependency scanners
+│   │   ├── core/               # Pydantic settings, JWT/Argon2/Fernet security, middleware, logging
+│   │   ├── db/                 # MongoDB Atlas async client, indexes, atomic counters
+│   │   ├── ingestion/          # Repo clone/scan, commit sync, batched MongoDB indexing
+│   │   ├── integrations/       # GitHub REST client & HMAC webhook support
+│   │   ├── llm/                # Provider adapters (Gateway, OpenAI, Anthropic, Gemini, Ollama, Local)
+│   │   ├── ml/                 # Explainable file defect-risk predictor
+│   │   ├── rag/                # Hybrid retriever, embeddings, sanitization, citation verification
+│   │   ├── schemas/            # Pydantic v2 request/response contracts
+│   │   ├── services/           # Auth session management & RAG evaluation suite
+│   │   └── tasks/              # Optional Celery task entrypoint
+│   └── tests/                  # Integration, security & ML unit tests
 ├── frontend/
 │   ├── src/
-│   │   ├── app/                # Router & providers
-│   │   ├── components/         # Layout shell, Markdown renderer, UI primitives, 3D visuals
-│   │   ├── features/           # Overview, Repositories, Commits, Assistant, Explorer, etc.
+│   │   ├── app/                # Router & React Query / Motion providers
+│   │   ├── components/         # App shell, command palette, Markdown renderer, UI primitives, 3D graph
+│   │   ├── features/           # Overview, Repositories, Commits, Assistant, Explorer, Risk, Settings
 │   │   ├── services/           # API client, SSE streaming client, typed endpoints
-│   │   └── stores/             # Auth & active-repository state
+│   │   ├── stores/             # Auth session & active repository state
+│   │   ├── types/              # TypeScript interfaces aligned with backend Pydantic schemas
+│   │   └── utils/              # Shared Markdown export helper
 │   └── tests/                  # Vitest + React Testing Library specs
-├── .env.example                # Shared environment variable template
-└── start-dev.ps1               # Windows combined dev launcher
+├── .env.example                # Backend + frontend environment template
+├── docker-compose.yml          # Redis, FastAPI, Celery worker & Nginx frontend containers
+└── start-dev.ps1               # Windows local dev launcher
 ```
 
 ---
@@ -83,39 +95,39 @@ repointel-ai/
 
 - Python `3.12`
 - Node.js `18+` and `npm`
-- Git (used for shallow clones and commit metadata fallback)
-- A MongoDB Atlas connection string (or local MongoDB instance)
+- Git
+- MongoDB Atlas cluster URI (or local MongoDB server)
 
-### 1. Environment Setup
+### 1. Configure Environment Variables
 
-Copy the template environment files and fill in your MongoDB Atlas URI and security secrets:
+Copy the templates and add your MongoDB URI and secrets:
 
 ```bash
 cp .env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-Key variables in `backend/.env`:
+Important `backend/.env` keys:
 
 - `MONGODB_URI` — MongoDB Atlas connection string
-- `MONGODB_DB_NAME` — database name (default: `repointel_ai`)
-- `SECRET_KEY` — random string used to sign JWT tokens
-- `ENCRYPTION_KEY` — 32-byte URL-safe base64 Fernet key for stored API/OAuth tokens
+- `MONGODB_DB_NAME` — database name (default `repointel_ai`)
+- `SECRET_KEY` — long random JWT signing key
+- `ENCRYPTION_KEY` — 32-byte URL-safe base64 Fernet key (encrypts GitHub tokens)
 - `LLM_PROVIDER` — `vercel_gateway`, `openai`, `anthropic`, `gemini`, `ollama`, or `local_synthesizer`
+- `EMBEDDING_PROVIDER` — `local_tfidf`, `sentence_transformers`, or `openai`
 
-Keep real credentials inside `backend/.env` (gitignored) and never commit secrets.
+`frontend/.env` uses `VITE_API_BASE_URL=/api/v1`, which Vite proxies to `http://127.0.0.1:8000` during local development. Keep real `.env` files out of git.
 
-### 2. Run the Backend
+### 2. Start the Backend
 
 ```bash
 cd backend
 python -m venv .venv
-# Activate your venv, install dependencies:
 pip install -r requirements.txt
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-> **Windows note:** If Windows Application Control blocks running executables inside a OneDrive folder, place your virtual environment outside OneDrive (for example `%LOCALAPPDATA%\repointel-venv-312`) and run with `PYTHONPATH` pointing to `.;%LOCALAPPDATA%\repointel-venv-312\Lib\site-packages` using your local `python.exe`:
+> **Windows / OneDrive note:** If Windows Application Control blocks `.exe` launchers inside OneDrive, keep your virtual environment in `%LOCALAPPDATA%\repointel-venv-312` and run:
 >
 > ```powershell
 > cd backend
@@ -123,11 +135,11 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 > C:\Users\nnith\AppData\Local\Python\pythoncore-3.12-64\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 > ```
 >
-> If port `8000` gives `WinError 10013` on Windows, either switch to `--port 8001` (and update `frontend/.env` + `frontend/vite.config.ts`) or stop any existing Python process listening on `8000`.
+> If port `8000` reports `WinError 10013`, stop the conflicting listener or use another port such as `--port 8001` and update `frontend/vite.config.ts` accordingly.
 
-### 3. Run the Frontend
+### 3. Start the Frontend
 
-In a separate terminal:
+In a second terminal:
 
 ```bash
 cd frontend
@@ -135,19 +147,31 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser. Vite proxies `/api` requests to the backend.
+Visit `http://localhost:5173`. Or on Windows, launch both together with `.\start-dev.ps1`.
 
-You can also start both servers together on Windows using:
+### 4. Docker Compose (Optional)
 
-```powershell
-.\start-dev.ps1
+```bash
+docker compose up --build
 ```
 
 ---
 
-## Running Tests & Checks
+## Core API Endpoints (`/api/v1`)
 
-### Backend (`ruff` + `pytest`)
+| Group | Endpoints |
+| --- | --- |
+| **Auth** | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/github/start`, `POST /auth/github/callback`, `POST /auth/github/connect-token` |
+| **Repositories & Commits** | `GET /repositories`, `POST /repositories/connect`, `GET /repositories/{id}`, `POST /repositories/{id}/branch`, `DELETE /repositories/{id}`, `POST /repositories/{id}/index`, `GET /repositories/{id}/index-status`, `GET /repositories/{id}/commits`, `POST /repositories/{id}/commits/sync` |
+| **AI Assistant** | `POST /assistant/chat`, `POST /assistant/chat/stream` (SSE), `GET /assistant/conversations`, `GET /assistant/conversations/{id}`, `DELETE /assistant/conversations/{id}`, `POST /assistant/feedback` |
+| **Code & Architecture** | `GET /repositories/{id}/files`, `GET /repositories/{id}/files/content`, `GET /repositories/{id}/symbols`, `GET /repositories/{id}/dependencies`, `GET /repositories/{id}/architecture` |
+| **Investigations, PRs, Risk, Eval & Settings** | `GET/POST /investigations`, `GET /repositories/{id}/pull-requests`, `POST /pull-requests/{id}/analyze`, `GET /analytics/overview`, `GET /analytics/risk`, `POST /repositories/{id}/risk/train`, `GET /repositories/{id}/security`, `GET /evaluations`, `POST /evaluations/run`, `GET/PATCH /settings` |
+
+---
+
+## Running Tests & Quality Checks
+
+### Backend
 
 ```bash
 cd backend
@@ -155,22 +179,10 @@ ruff check --select F,B --ignore F821 app tests
 pytest -v
 ```
 
-### Frontend (TypeScript + Vite build + Vitest)
+### Frontend
 
 ```bash
 cd frontend
 npm run build
 npm test
 ```
-
----
-
-## Additional Documentation
-
-- [Architecture Guide](ARCHITECTURE.md)
-- [API Documentation](API_DOCUMENTATION.md)
-- [RAG Pipeline Details](RAG_PIPELINE.md)
-- [Database Schema](DATABASE_SCHEMA.md)
-- [Security Model](SECURITY.md)
-- [Development Guide](DEVELOPMENT_GUIDE.md)
-- [Deployment Guide](DEPLOYMENT.md)

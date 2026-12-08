@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, FileCode2, Plus, Send, Square, Trash2 } from 'lucide-react';
+import {
+  ArrowRight,
+  Bot,
+  FileCode2,
+  History,
+  MessageSquare,
+  Plus,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+} from 'lucide-react';
 
 import { MarkdownRenderer } from '@/components/common/MarkdownRenderer';
 import { Badge, Button, Card, EmptyState, Input } from '@/components/ui/primitives';
@@ -15,6 +29,13 @@ const SUGGESTED_PROMPTS = [
   'Where is user authentication implemented?',
   'How does the frontend communicate with the backend?',
   'Identify possible security vulnerabilities.',
+];
+
+const PROMPT_GRADIENTS = [
+  'from-sky-400 to-cyan-500',
+  'from-purple-400 to-fuchsia-500',
+  'from-emerald-400 to-teal-500',
+  'from-pink-400 to-indigo-500',
 ];
 
 export function AssistantPage() {
@@ -132,6 +153,17 @@ export function AssistantPage() {
     }
   };
 
+  const handleFeedback = async (messageId: number, rating: number) => {
+    try {
+      await repointelApi.assistant.feedback({ message_id: messageId, rating });
+      if (conversationId) {
+        void queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] });
+      }
+    } catch {
+      // Ignore transient feedback errors
+    }
+  };
+
   if (!activeRepoId) {
     return (
       <EmptyState
@@ -149,10 +181,15 @@ export function AssistantPage() {
       {/* Conversation History */}
       <Card className="flex h-[calc(100vh-8.5rem)] flex-col p-3 lg:col-span-3">
         <div className="mb-3 flex items-center justify-between">
-          <span className="text-xs font-semibold text-primary">Conversations</span>
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-primary">
+            <span className="glow-icon-badge flex h-7 w-7 items-center justify-center rounded-xl">
+              <History className="h-3.5 w-3.5" />
+            </span>
+            Conversations
+          </span>
           <Button
             size="sm"
-            variant="secondary"
+            variant="primary"
             onClick={() => {
               setConversationId(null);
               setSelectedSources([]);
@@ -163,7 +200,7 @@ export function AssistantPage() {
           </Button>
         </div>
 
-        <div className="flex-1 space-y-1.5 overflow-y-auto">
+        <div className="flex-1 space-y-2 overflow-y-auto">
           {conversations.length === 0 ? (
             <p className="p-2 text-xs text-muted">No conversations yet for this repository.</p>
           ) : (
@@ -172,10 +209,10 @@ export function AssistantPage() {
                 key={conv.id}
                 type="button"
                 onClick={() => setConversationId(conv.id)}
-                className={`w-full rounded-md border px-2.5 py-2 text-left text-xs transition-colors ${
+                className={`w-full rounded-xl border px-3 py-2.5 text-left text-xs transition-all backdrop-blur-md ${
                   conv.id === conversationId
-                    ? 'border-accent bg-accent-soft text-primary'
-                    : 'border-subtle bg-canvas text-secondary hover:text-primary'
+                    ? 'border-accent/60 bg-accent-soft text-primary shadow-[0_6px_20px_rgba(56,189,248,0.2)]'
+                    : 'glass-subcard text-secondary hover:text-primary'
                 }`}
               >
                 <div className="truncate font-medium">{conv.title}</div>
@@ -187,11 +224,16 @@ export function AssistantPage() {
       </Card>
 
       {/* Main Chat Workspace */}
-      <Card className="flex h-[calc(100vh-8.5rem)] flex-col p-0 lg:col-span-6">
-        <div className="flex items-center justify-between border-b border-subtle px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-accent" />
-            <span className="text-sm font-semibold text-primary">Repository Intelligence Assistant</span>
+      <Card className="flex h-[calc(100vh-8.5rem)] flex-col overflow-hidden p-0 lg:col-span-6">
+        <div className="flex items-center justify-between border-b border-subtle bg-elevated/35 px-4 py-3 backdrop-blur-md">
+          <div className="flex items-center gap-2.5">
+            <span className="glow-icon-solid flex h-8 w-8 items-center justify-center rounded-xl">
+              <Bot className="h-4 w-4 text-white" />
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-primary">Repository Intelligence Assistant</div>
+              <div className="text-[10px] text-secondary">Hybrid Graph + RAG Evidence Engine</div>
+            </div>
           </div>
           {conversationId && (
             <Button size="sm" variant="ghost" onClick={handleClear}>
@@ -203,24 +245,37 @@ export function AssistantPage() {
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           {messages.length === 0 && !isStreaming && (
-            <div className="space-y-4 py-6">
+            <div className="space-y-5 py-6">
               <div className="text-center">
-                <h3 className="text-sm font-semibold text-primary">
+                <div className="glow-icon-solid mx-auto mb-3 inline-flex rounded-full p-3.5">
+                  <Sparkles className="h-5 w-5 text-white" />
+                </div>
+                <h3 className="text-base font-bold tracking-tight text-primary">
                   Ask anything about the indexed codebase
                 </h3>
                 <p className="mt-1 text-xs text-secondary">
                   Hybrid vector + BM25 + AST symbol retrieval with strict file & line verification.
                 </p>
               </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {SUGGESTED_PROMPTS.map((p) => (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {SUGGESTED_PROMPTS.map((p, idx) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => void handleSend(p)}
-                    className="rounded-md border border-subtle bg-canvas p-3 text-left text-xs text-secondary hover:border-accent hover:text-primary"
+                    className="glass-subcard group flex items-center justify-between gap-3 rounded-2xl p-3.5 text-left text-xs text-secondary hover:text-primary"
                   >
-                    {p}
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${PROMPT_GRADIENTS[idx % PROMPT_GRADIENTS.length]} text-white shadow-md`}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="leading-relaxed font-medium text-primary/90">{p}</span>
+                    </div>
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-subtle bg-elevated/70 text-secondary transition-all group-hover:border-accent/50 group-hover:bg-accent-soft group-hover:text-accent">
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
                   </button>
                 ))}
               </div>
@@ -230,10 +285,10 @@ export function AssistantPage() {
           {messages.map((msg) => (
             <div
               key={msg.id}
-              className={`rounded-lg border p-3.5 ${
+              className={`rounded-2xl border p-3.5 backdrop-blur-md ${
                 msg.role === 'user'
-                  ? 'ml-8 border-accent/30 bg-accent-soft/40'
-                  : 'border-subtle bg-canvas'
+                  ? 'ml-8 border-accent/45 bg-accent-soft/45 shadow-[0_6px_22px_rgba(56,189,248,0.16)]'
+                  : 'glass-subcard'
               }`}
             >
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -263,13 +318,47 @@ export function AssistantPage() {
               {msg.role === 'user' ? (
                 <p className="text-sm text-primary">{msg.content}</p>
               ) : (
-                <MarkdownRenderer content={msg.content} />
+                <>
+                  <MarkdownRenderer content={msg.content} />
+                  <div className="mt-3 flex items-center justify-between border-t border-subtle pt-2 text-[11px] text-muted">
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck className="h-3.5 w-3.5 text-signal" />
+                      Citation verified
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Helpful response"
+                        onClick={() => void handleFeedback(msg.id, 1)}
+                        className={`rounded p-1 transition-colors ${
+                          msg.feedback_rating === 1
+                            ? 'bg-signal/15 text-signal'
+                            : 'text-secondary hover:bg-elevated hover:text-primary'
+                        }`}
+                      >
+                        <ThumbsUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Unhelpful response"
+                        onClick={() => void handleFeedback(msg.id, -1)}
+                        className={`rounded p-1 transition-colors ${
+                          msg.feedback_rating === -1
+                            ? 'bg-danger/15 text-danger'
+                            : 'text-secondary hover:bg-elevated hover:text-primary'
+                        }`}
+                      >
+                        <ThumbsDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </>
               )}
             </div>
           ))}
 
           {isStreaming && (
-            <div className="rounded-lg border border-accent/40 bg-canvas p-3.5">
+            <div className="glass-subcard rounded-2xl border-accent/45 p-3.5">
               <div className="mb-2 flex items-center justify-between text-xs">
                 <span className="font-semibold text-accent">REPOINTEL AI (streaming)</span>
                 {streamingStage && <Badge tone="accent">{streamingStage}</Badge>}
@@ -283,7 +372,7 @@ export function AssistantPage() {
           )}
 
           {errorMsg && (
-            <div className="rounded-md border border-danger/40 bg-danger/10 p-3 text-xs text-danger">
+            <div className="rounded-xl border border-danger/40 bg-danger/15 p-3 text-xs text-danger backdrop-blur-md">
               {errorMsg}
             </div>
           )}
@@ -294,7 +383,7 @@ export function AssistantPage() {
             e.preventDefault();
             void handleSend();
           }}
-          className="flex items-center gap-2 border-t border-subtle p-3"
+          className="flex items-center gap-2 border-t border-subtle bg-elevated/30 p-3 backdrop-blur-md"
         >
           <Input
             value={question}
@@ -319,8 +408,13 @@ export function AssistantPage() {
       {/* Source Evidence Panel */}
       <Card className="flex h-[calc(100vh-8.5rem)] flex-col p-3 lg:col-span-3">
         <div className="mb-3 flex items-center justify-between">
-          <span className="text-xs font-semibold text-primary">Retrieval evidence</span>
-          <Badge tone="neutral">{(streamingSources.length ? streamingSources : selectedSources).length}</Badge>
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-primary">
+            <span className="glow-icon-badge flex h-7 w-7 items-center justify-center rounded-xl">
+              <FileCode2 className="h-3.5 w-3.5" />
+            </span>
+            Retrieval evidence
+          </span>
+          <Badge tone="violet">{(streamingSources.length ? streamingSources : selectedSources).length}</Badge>
         </div>
 
         <div className="flex-1 space-y-2.5 overflow-y-auto">
@@ -330,18 +424,18 @@ export function AssistantPage() {
             </p>
           ) : (
             (streamingSources.length ? streamingSources : selectedSources).map((src, i) => (
-              <div key={`${src.file_path}-${src.start_line}-${i}`} className="rounded-md border border-subtle bg-canvas p-2.5">
+              <div key={`${src.file_path}-${src.start_line}-${i}`} className="glass-subcard rounded-2xl p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5 font-mono text-[11px] font-medium text-accent break-all">
                     <FileCode2 className="h-3.5 w-3.5 shrink-0" />
                     {src.file_path}:L{src.start_line}-L{src.end_line}
                   </div>
                 </div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  <Badge tone="neutral">{src.retrieval_method}</Badge>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <Badge tone="accent">{src.retrieval_method}</Badge>
                   <Badge tone="signal">score {src.rerank_score.toFixed(2)}</Badge>
                 </div>
-                <pre className="mt-2 max-h-28 overflow-auto rounded bg-elevated p-2 font-mono text-[11px] text-secondary">
+                <pre className="mt-2 max-h-28 overflow-auto rounded-xl border border-subtle bg-elevated/60 p-2 font-mono text-[11px] text-secondary">
                   {src.snippet}
                 </pre>
               </div>

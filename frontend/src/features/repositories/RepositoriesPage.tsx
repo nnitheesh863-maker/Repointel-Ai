@@ -1,12 +1,30 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderGit2, GitCommitHorizontal, Play, RefreshCw, Trash2, AlertCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  Braces,
+  CheckCircle2,
+  ExternalLink,
+  FileCode2,
+  FolderGit2,
+  GitBranch,
+  GitCommitHorizontal,
+  Github,
+  Layers,
+  Play,
+  PlusCircle,
+  RefreshCw,
+  Star,
+  Trash2,
+} from 'lucide-react';
 
 import { Badge, Button, Card, EmptyState, Input, Skeleton } from '@/components/ui/primitives';
 import { ApiError } from '@/services/api-client';
 import { repointelApi } from '@/services/repointel-api';
 import { useAppStore } from '@/stores/app-store';
+import type { Repository } from '@/types/api';
+import { normalizeGitHubRepoSlug } from '@/utils/github';
 
 export function RepositoriesPage() {
   const queryClient = useQueryClient();
@@ -15,6 +33,7 @@ export function RepositoriesPage() {
   const [branch, setBranch] = useState('');
   const [localPath, setLocalPath] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const { data: repos = [], isLoading } = useQuery({
@@ -27,13 +46,13 @@ export function RepositoriesPage() {
   const { data: indexHistory = [] } = useQuery({
     queryKey: ['index-status', activeRepoId],
     queryFn: () => repointelApi.repositories.indexStatus(activeRepoId!),
-    enabled: Boolean(activeRepoId),
+    enabled: Boolean(activeRepo),
   });
 
   const { data: recentCommits = [] } = useQuery({
     queryKey: ['repo-commits', activeRepoId, '', false],
     queryFn: () => repointelApi.repositories.commits(activeRepoId!),
-    enabled: Boolean(activeRepoId),
+    enabled: Boolean(activeRepo),
   });
 
   const connectMutation = useMutation({
@@ -48,6 +67,11 @@ export function RepositoriesPage() {
       setBranch('');
       setLocalPath('');
       setFormError(null);
+      setStatusNotice(`Connected ${created.full_name} and synced GitHub commits.`);
+      queryClient.setQueryData<Repository[]>(['repositories'], (prev = []) => [
+        created,
+        ...prev.filter((r) => r.id !== created.id),
+      ]);
       setActiveRepoId(created.id);
       void queryClient.invalidateQueries({ queryKey: ['repositories'] });
       void queryClient.invalidateQueries({ queryKey: ['repo-commits'] });
@@ -55,7 +79,35 @@ export function RepositoriesPage() {
       void queryClient.invalidateQueries({ queryKey: ['analytics', 'overview'] });
     },
     onError: (err: Error) => {
+      if (err instanceof ApiError && err.status === 409) {
+        const slug = normalizeGitHubRepoSlug(fullName);
+        const existing = repos.find((r) => r.full_name.toLowerCase() === slug);
+        if (existing) {
+          setFullName('');
+          setBranch('');
+          setFormError(null);
+          setActiveRepoId(existing.id);
+          setStatusNotice(`${existing.full_name} is already connected — switched to it and synced GitHub.`);
+          void repointelApi.repositories.syncGitHub(existing.id).then(() => {
+            void queryClient.invalidateQueries({ queryKey: ['repositories'] });
+            void queryClient.invalidateQueries({ queryKey: ['repo-commits', existing.id] });
+          });
+          return;
+        }
+      }
+      setStatusNotice(null);
       setFormError(err instanceof ApiError ? err.detail : err.message);
+    },
+  });
+
+  const syncGitHubMutation = useMutation({
+    mutationFn: (id: number) => repointelApi.repositories.syncGitHub(id),
+    onSuccess: (updated) => {
+      setStatusNotice(`Synced ${updated.full_name} branches, commits, and pull requests from GitHub.`);
+      void queryClient.invalidateQueries({ queryKey: ['repositories'] });
+      void queryClient.invalidateQueries({ queryKey: ['repository', updated.id] });
+      void queryClient.invalidateQueries({ queryKey: ['repo-commits', updated.id] });
+      void queryClient.invalidateQueries({ queryKey: ['pull-requests', updated.id] });
     },
   });
 
@@ -83,7 +135,12 @@ export function RepositoriesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-primary">Repositories & indexing</h1>
+        <h1 className="flex items-center gap-2.5 text-xl font-semibold text-primary">
+          <span className="glow-icon-solid inline-flex rounded-lg p-2">
+            <FolderGit2 className="h-4 w-4" />
+          </span>
+          Repositories & indexing
+        </h1>
         <p className="text-xs text-secondary">
           Connect GitHub repositories or local workspaces, trigger Tree-sitter parsing, and track incremental sync jobs.
         </p>
@@ -91,7 +148,16 @@ export function RepositoriesPage() {
 
       {/* Connect Form */}
       <Card className="space-y-4">
-        <h2 className="text-sm font-semibold text-primary">Connect a repository</h2>
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-primary">
+          <PlusCircle className="h-4 w-4 text-accent" />
+          Connect a repository
+        </h2>
+        {statusNotice && (
+          <div className="flex items-center gap-2 rounded-md border border-signal/40 bg-signal/10 px-3 py-2 text-xs text-signal">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
+        )}
         {formError && (
           <div className="flex items-center gap-2 rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
             <AlertCircle className="h-4 w-4 shrink-0" />
@@ -163,16 +229,46 @@ export function RepositoriesPage() {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => setActiveRepoId(repo.id)}
-                      className="truncate font-mono text-sm font-semibold text-primary hover:text-accent"
-                    >
-                      {repo.full_name}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveRepoId(repo.id)}
+                        className="truncate font-mono text-sm font-semibold text-primary hover:text-accent"
+                      >
+                        {repo.full_name}
+                      </button>
+                      {repo.html_url && (
+                        <a
+                          href={repo.html_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded p-0.5 text-secondary hover:bg-elevated hover:text-accent"
+                          title="Open repository on GitHub"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </div>
                     <p className="mt-1 line-clamp-2 text-xs text-secondary">
                       {repo.description ?? 'Connected repository'}
                     </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] text-secondary">
+                      <span className="glass-subcard inline-flex items-center gap-1 rounded-full px-2 py-0.5">
+                        <GitBranch className="h-3 w-3 text-accent" />
+                        {repo.active_branch}
+                      </span>
+                      {repo.primary_language && (
+                        <span className="glass-subcard rounded-full px-2 py-0.5">
+                          {repo.primary_language}
+                        </span>
+                      )}
+                      {repo.stars_count > 0 && (
+                        <span className="glass-subcard inline-flex items-center gap-1 rounded-full px-2 py-0.5">
+                          <Star className="h-3 w-3 text-warn" />
+                          {repo.stars_count}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <Badge
                     tone={
@@ -187,17 +283,23 @@ export function RepositoriesPage() {
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 rounded-md border border-subtle bg-canvas p-2.5 text-center font-mono text-xs">
+                <div className="glass-subcard grid grid-cols-3 gap-2 rounded-xl p-2.5 text-center font-mono text-xs">
                   <div>
-                    <div className="text-[11px] text-muted">Files</div>
+                    <div className="inline-flex items-center gap-1 text-[11px] text-muted">
+                      <FileCode2 className="h-3 w-3 text-accent" /> Files
+                    </div>
                     <div className="font-semibold text-primary">{repo.total_files}</div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-muted">Chunks</div>
+                    <div className="inline-flex items-center gap-1 text-[11px] text-muted">
+                      <Layers className="h-3 w-3 text-signal" /> Chunks
+                    </div>
                     <div className="font-semibold text-primary">{repo.total_chunks}</div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-muted">Symbols</div>
+                    <div className="inline-flex items-center gap-1 text-[11px] text-muted">
+                      <Braces className="h-3 w-3 text-warn" /> Symbols
+                    </div>
                     <div className="font-semibold text-primary">{repo.total_symbols}</div>
                   </div>
                 </div>
@@ -226,6 +328,15 @@ export function RepositoriesPage() {
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       Re-index changed
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={syncGitHubMutation.isPending}
+                      onClick={() => syncGitHubMutation.mutate(repo.id)}
+                    >
+                      <Github className="h-3.5 w-3.5" />
+                      {syncGitHubMutation.isPending ? 'Syncing...' : 'Sync GitHub'}
                     </Button>
                     <Button
                       size="sm"
@@ -278,7 +389,7 @@ export function RepositoriesPage() {
             {indexHistory.map((job) => (
               <div
                 key={job.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-subtle bg-canvas px-3 py-2 text-xs"
+                className="glass-subcard flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs"
               >
                 <div className="font-mono">
                   #{job.id} · {job.branch} · {job.incremental ? 'incremental' : 'full'} ·{' '}
@@ -314,7 +425,7 @@ export function RepositoriesPage() {
               {recentCommits.slice(0, 8).map((c) => (
                 <div
                   key={c.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-subtle bg-canvas px-3 py-2 text-xs"
+                  className="glass-subcard flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium text-primary">

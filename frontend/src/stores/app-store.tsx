@@ -28,16 +28,31 @@ interface AppContextValue {
   refreshUser: () => Promise<void>;
 }
 
-const AppContext = createContext<AppContextValue | undefined>(undefined);
+const globalStore = globalThis as typeof globalThis & {
+  __repointelAppContext?: ReturnType<typeof createContext<AppContextValue | undefined>>;
+};
+
+const AppContext =
+  globalStore.__repointelAppContext ??
+  (globalStore.__repointelAppContext = createContext<AppContextValue | undefined>(undefined));
+
+if (import.meta.hot) {
+  import.meta.hot.accept();
+}
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem('repointel_theme');
+    const saved = localStorage.getItem('repointel_theme_v2');
     return saved === 'light' ? 'light' : 'dark';
   });
   const [activeRepoId, setActiveRepoIdState] = useState<number | null>(() => {
+    const owner = localStorage.getItem('repointel_active_repo_owner');
+    if (!owner) {
+      localStorage.removeItem('repointel_active_repo');
+      return null;
+    }
     const raw = localStorage.getItem('repointel_active_repo');
     if (!raw) return null;
     const num = Number(raw);
@@ -47,7 +62,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('repointel_theme', theme);
+    localStorage.setItem('repointel_theme_v2', theme);
   }, [theme]);
 
   useEffect(() => {
@@ -61,36 +76,61 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const setActiveRepoId = useCallback(
+    (id: number | null) => {
+      setActiveRepoIdState(id);
+      if (id === null) {
+        localStorage.removeItem('repointel_active_repo');
+      } else {
+        localStorage.setItem('repointel_active_repo', String(id));
+        if (user?.id) {
+          localStorage.setItem('repointel_active_repo_owner', String(user.id));
+        }
+      }
+    },
+    [user?.id],
+  );
+
+  const setAuthenticatedUser = useCallback(
+    (nextUser: User | null) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setActiveRepoIdState(null);
+        localStorage.removeItem('repointel_active_repo');
+        localStorage.removeItem('repointel_active_repo_owner');
+      } else {
+        const storedOwner = localStorage.getItem('repointel_active_repo_owner');
+        if (!storedOwner || Number(storedOwner) !== nextUser.id) {
+          setActiveRepoIdState(null);
+          localStorage.removeItem('repointel_active_repo');
+        }
+        localStorage.setItem('repointel_active_repo_owner', String(nextUser.id));
+      }
+    },
+    [],
+  );
+
   const refreshUser = useCallback(async () => {
     const token = tokenStorage.getAccess();
     if (!token) {
-      setUser(null);
+      setAuthenticatedUser(null);
       setAuthLoading(false);
       return;
     }
     try {
       const me = await repointelApi.auth.me();
-      setUser(me);
+      setAuthenticatedUser(me);
     } catch {
       tokenStorage.clear();
-      setUser(null);
+      setAuthenticatedUser(null);
     } finally {
       setAuthLoading(false);
     }
-  }, []);
+  }, [setAuthenticatedUser]);
 
   useEffect(() => {
     void refreshUser();
   }, [refreshUser]);
-
-  const setActiveRepoId = useCallback((id: number | null) => {
-    setActiveRepoIdState(id);
-    if (id === null) {
-      localStorage.removeItem('repointel_active_repo');
-    } else {
-      localStorage.setItem('repointel_active_repo', String(id));
-    }
-  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -120,7 +160,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setActiveRepoId,
       commandPaletteOpen,
       setCommandPaletteOpen,
-      setAuthenticatedUser: setUser,
+      setAuthenticatedUser,
       logout,
       refreshUser,
     }),
@@ -132,6 +172,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeRepoId,
       setActiveRepoId,
       commandPaletteOpen,
+      setAuthenticatedUser,
       logout,
       refreshUser,
     ],

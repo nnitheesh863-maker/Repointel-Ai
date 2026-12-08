@@ -27,7 +27,10 @@ export function SecurityPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-primary">Security analysis</h1>
+        <h1 className="flex items-center gap-2 text-xl font-semibold text-primary">
+          <ShieldAlert className="h-5 w-5 text-danger" />
+          Security analysis
+        </h1>
         <p className="text-xs text-secondary">
           Static AST and pattern security audit across indexed repository source files.
         </p>
@@ -64,7 +67,7 @@ export function SecurityPage() {
                 </span>
               </div>
 
-              <pre className="overflow-x-auto rounded border border-subtle bg-canvas p-2.5 font-mono text-xs text-primary">
+              <pre className="glass-subcard overflow-x-auto rounded-xl p-3 font-mono text-xs text-primary">
                 {f.evidence_snippet}
               </pre>
               <p className="text-xs text-secondary">

@@ -238,3 +238,161 @@ async def test_assistant_auto_indexes_connected_unindexed_repository(
     assert refreshed["index_status"] == "completed"
     assert refreshed["total_chunks"] >= 5
 
+
+@pytest.mark.asyncio
+async def test_rag_handles_commit_context_branch_fallback_and_citation_line_check() -> None:
+    from datetime import UTC, datetime
+
+    from app.agents.graph import run_repository_agent
+    from app.rag.citation_builder import validate_response_citations
+    from app.rag.embeddings import compute_local_embedding
+    from tests.conftest import InMemoryAsyncDatabase
+
+    db = InMemoryAsyncDatabase()
+    await db.code_chunks.insert_one(
+        {
+            "id": 1,
+            "repository_id": 42,
+            "file_id": 1,
+            "file_path": "app/auth.py",
+            "branch": "main",
+            "commit_hash": "abc1234",
+            "language": "python",
+            "chunk_type": "function",
+            "symbol_name": "verify_token",
+            "parent_module": "app",
+            "start_line": 10,
+            "end_line": 22,
+            "content": "def verify_token(token: str) -> bool:\n    return token.startswith('ok_')",
+            "content_hash": "h1",
+            "token_estimate": 15,
+            "embedding": compute_local_embedding("app/auth.py verify_token token"),
+        }
+    )
+    await db.commits.insert_one(
+        {
+            "id": 1,
+            "repository_id": 42,
+            "sha": "abc1234567890",
+            "author_name": "alice",
+            "message": "fix: harden verify_token check",
+            "committed_at": datetime.now(UTC),
+            "additions": 5,
+            "deletions": 2,
+            "files_changed": 1,
+            "is_bug_fix": True,
+        }
+    )
+
+    state = await run_repository_agent(
+        db=db,
+        repository_id=42,
+        question="What recent commit changed verify_token?",
+        branch="feature-y",
+        provider_override="local_synthesizer",
+    )
+    assert "abc1234" in state["final_answer"]
+    assert "app/auth.py:L10-L22" in state["final_answer"]
+
+    cit = validate_response_citations(
+        "Check `app/auth.py:L10-L22` and fabricated `app/auth.py:L9999`.",
+        state["retrieved_chunks"],
+    )
+    assert "app/auth.py:L10-L22" in cit.valid_citations
+    assert "app/auth.py:L9999" in cit.hallucinated_citations
+
+
+@pytest.mark.asyncio
+async def test_github_sync_endpoint_refreshes_repository_and_commits(
+    client: AsyncClient, sample_repo_dir
+) -> None:
+    user = (
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": "syncer@repointel.dev", "full_name": "GitHub Syncer", "password": "StrongPassword123!"},
+        )
+    ).json()
+    headers = {"Authorization": f"Bearer {user['access_token']}"}
+
+    conn = await client.post(
+        "/api/v1/repositories/connect",
+        headers=headers,
+        json={"full_name": "acme/sync-app", "local_path": str(sample_repo_dir)},
+    )
+    assert conn.status_code == 201
+    repo_id = conn.json()["id"]
+
+    sync_resp = await client.post(f"/api/v1/repositories/{repo_id}/github/sync", headers=headers)
+    assert sync_resp.status_code == 200
+    assert sync_resp.json()["full_name"] == "acme/sync-app"
+    assert isinstance(sync_resp.json()["branches"], list)
+
+
+@pytest.mark.asyncio
+async def test_nlp_chatgpt_synthesizer_handles_greetings_and_natural_questions() -> None:
+    from app.agents.graph import run_repository_agent
+    from app.rag.embeddings import compute_local_embedding
+    from tests.conftest import InMemoryAsyncDatabase
+
+    db = InMemoryAsyncDatabase()
+    await db.repository_files.insert_one(
+        {
+            "id": 1,
+            "repository_id": 77,
+            "branch": "main",
+            "path": "app/auth.py",
+            "language": "python",
+            "line_count": 30,
+        }
+    )
+    await db.code_chunks.insert_one(
+        {
+            "id": 1,
+            "repository_id": 77,
+            "file_id": 1,
+            "file_path": "app/auth.py",
+            "branch": "main",
+            "commit_hash": "head",
+            "language": "python",
+            "chunk_type": "function",
+            "symbol_name": "authenticate_user",
+            "parent_module": "app",
+            "start_line": 5,
+            "end_line": 20,
+            "content": (
+                "def authenticate_user(email: str, password: str) -> bool:\n"
+                '    """Validate user credentials and issue a JWT token."""\n'
+                "    return bool(email and password)"
+            ),
+            "content_hash": "h77",
+            "token_estimate": 25,
+            "embedding": compute_local_embedding("app/auth.py authenticate_user login credentials jwt"),
+        }
+    )
+
+    greet = await run_repository_agent(
+        db=db,
+        repository_id=77,
+        question="Hi",
+        branch="main",
+        provider_override="local_synthesizer",
+    )
+    assert "Hello!" in greet["final_answer"]
+    assert "Verified Findings" in greet["final_answer"]
+
+    qa = await run_repository_agent(
+        db=db,
+        repository_id=77,
+        question="How does login work?",
+        branch="main",
+        provider_override="local_synthesizer",
+    )
+    assert "Based on the repository's indexed source code" in qa["final_answer"]
+    assert "Validate user credentials" in qa["final_answer"]
+    assert "app/auth.py:L5-L20" in qa["final_answer"]
+    assert "Hypotheses & Next Checks" not in qa["final_answer"]
+    assert "Key Code Reference" not in qa["final_answer"]
+
+
+
+

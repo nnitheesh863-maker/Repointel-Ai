@@ -3,9 +3,10 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { ArrowRight, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { z } from 'zod';
 
-import { RepoTopologySphere3D } from '@/components/graphics/RepoTopologySphere3D';
+import { GitHubVault3D } from '@/components/graphics/GitHubVault3D';
 import { Button, Card, Input } from '@/components/ui/primitives';
 import { ApiError, tokenStorage } from '@/services/api-client';
 import { repointelApi } from '@/services/repointel-api';
@@ -44,15 +45,19 @@ export function LoginPage() {
   };
 
   return (
-    <div className="grid min-h-screen bg-canvas lg:grid-cols-12">
-      <div className="hidden items-center justify-center border-r border-subtle bg-surface p-10 lg:col-span-6 lg:flex">
+    <div className="relative grid min-h-screen overflow-hidden lg:grid-cols-12">
+      <div className="pointer-events-none fixed inset-0">
+        <div className="absolute -left-24 top-10 h-96 w-96 rounded-full bg-sky-400/20 blur-[110px]" />
+        <div className="absolute -right-24 bottom-10 h-96 w-96 rounded-full bg-purple-500/20 blur-[110px]" />
+      </div>
+      <div className="relative hidden items-center justify-center border-r border-subtle bg-surface/40 p-10 backdrop-blur-xl lg:col-span-6 lg:flex">
         <div className="w-full max-w-lg space-y-5">
-          <RepoTopologySphere3D
-            heightClass="h-[340px]"
-            caption="REPOINTEL AI · Code Intelligence Workspace"
+          <GitHubVault3D
+            heightClass="h-[360px]"
+            caption="GitHub OAuth & Encrypted Credential Vault"
           />
           <p className="text-xs leading-relaxed text-secondary">
-            Evidence-verified architecture mapping, Tree-sitter symbol graphs, and MongoDB Atlas persistence.
+            Sign in to access your connected GitHub repositories, commit analytics, and verified RAG assistant.
           </p>
         </div>
       </div>
@@ -78,13 +83,17 @@ export function LoginPage() {
 
             {serverError && (
               <div className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
-                {serverError}
+                <span>{serverError}</span>
+                <Link to="/register" className="ml-2 font-semibold underline hover:text-primary">
+                  Create a new account
+                </Link>
               </div>
             )}
 
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="login-email" className="text-xs font-medium text-secondary">
+                <label htmlFor="login-email" className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary">
+                  <Mail className="h-3.5 w-3.5 text-accent" />
                   Email address
                 </label>
                 <Input
@@ -97,7 +106,8 @@ export function LoginPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="login-password" className="text-xs font-medium text-secondary">
+                <label htmlFor="login-password" className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary">
+                  <Lock className="h-3.5 w-3.5 text-accent" />
                   Password
                 </label>
                 <Input
@@ -111,8 +121,14 @@ export function LoginPage() {
 
               <Button type="submit" className="w-full" disabled={isSubmitting}>
                 {isSubmitting ? 'Signing in...' : 'Sign in'}
+                <ArrowRight className="h-4 w-4" />
               </Button>
             </form>
+
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-muted">
+              <ShieldCheck className="h-3.5 w-3.5 text-signal" />
+              <span>JWT + Argon2 encrypted session</span>
+            </div>
 
             <div className="border-t border-subtle pt-4 text-center text-xs text-secondary">
               New to REPOINTEL AI?{' '}

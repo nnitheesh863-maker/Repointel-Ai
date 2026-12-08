@@ -9,7 +9,11 @@ from app.api.dependencies import CurrentUserDep, OwnedRepositoryDep, get_current
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
 from app.core.security import decrypt_secret, verify_github_webhook_signature
 from app.db.mongo import DbDep, next_id
-from app.ingestion.pipeline import run_repository_indexing, sync_repository_commits
+from app.ingestion.pipeline import (
+    run_repository_indexing,
+    sync_repository_commits,
+    sync_repository_pull_requests,
+)
 from app.integrations.github.client import GitHubClient
 from app.schemas.repository import (
     BranchSwitchRequest,
@@ -250,7 +254,78 @@ async def connect_repository(
         from app.core.logging import get_logger
         get_logger(__name__).warning("initial_commit_sync_failed", repository=full_name, error=str(exc))
 
+    if not payload.local_path:
+        try:
+            await sync_repository_pull_requests(db, repo_doc, limit=10)
+        except Exception as exc:
+            from app.core.logging import get_logger
+            get_logger(__name__).warning("initial_pr_sync_failed", repository=full_name, error=str(exc))
+
     return RepositoryDetailResponse.model_validate({**repo_doc, "branches": branches_rows})
+
+
+@router.post("/{repository_id}/github/sync", response_model=RepositoryDetailResponse)
+async def sync_github_repository(
+    repo: OwnedRepositoryDep,
+    db: DbDep,
+) -> RepositoryDetailResponse:
+    """Refresh repository metadata, branches, commits, and pull requests from GitHub."""
+    now = datetime.now(UTC)
+    if not repo.get("local_path"):
+        inst = await db.github_installations.find_one(
+            {"user_id": repo["owner_id"], "is_active": True},
+            sort=[("id", -1)],
+        )
+        token = decrypt_secret(inst["encrypted_access_token"]) if inst else None
+        gh = GitHubClient(access_token=token)
+        try:
+            meta = await gh.get_repository(repo["full_name"])
+            branches = await gh.list_branches(meta.full_name)
+            await db.repositories.update_one(
+                {"id": repo["id"]},
+                {
+                    "$set": {
+                        "description": meta.description,
+                        "stars_count": meta.stars_count,
+                        "primary_language": meta.primary_language,
+                        "default_branch": meta.default_branch,
+                        "updated_at": now,
+                    }
+                },
+            )
+            for b in branches:
+                existing_b = await db.repository_branches.find_one(
+                    {"repository_id": repo["id"], "name": b["name"]}
+                )
+                if existing_b is None:
+                    await db.repository_branches.insert_one(
+                        {
+                            "id": await next_id(db, "repository_branches"),
+                            "repository_id": repo["id"],
+                            "name": b["name"],
+                            "head_sha": b["head_sha"],
+                            "is_default": b["name"] == meta.default_branch,
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                    )
+                else:
+                    await db.repository_branches.update_one(
+                        {"id": existing_b["id"]},
+                        {"$set": {"head_sha": b["head_sha"], "updated_at": now}},
+                    )
+        except Exception:
+            pass
+
+    updated_repo = await db.repositories.find_one({"id": repo["id"]}) or repo
+    await sync_repository_commits(
+        db, updated_repo, branch=updated_repo["active_branch"], limit=50, detail_limit=20
+    )
+    if not updated_repo.get("local_path"):
+        await sync_repository_pull_requests(db, updated_repo, limit=15)
+
+    branches_rows = await db.repository_branches.find({"repository_id": repo["id"]}).to_list(length=100)
+    return RepositoryDetailResponse.model_validate({**updated_repo, "branches": branches_rows})
 
 
 @router.get("/{repository_id}", response_model=RepositoryDetailResponse)

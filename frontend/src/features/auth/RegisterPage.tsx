@@ -3,9 +3,10 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { ArrowRight, Lock, Mail, User } from 'lucide-react';
 import { z } from 'zod';
 
-import { RepoTopologySphere3D } from '@/components/graphics/RepoTopologySphere3D';
+import { GitHubBranchHelix3D } from '@/components/graphics/GitHubBranchHelix3D';
 import { Button, Card, Input } from '@/components/ui/primitives';
 import { ApiError, tokenStorage } from '@/services/api-client';
 import { repointelApi } from '@/services/repointel-api';
@@ -23,6 +24,7 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const { setAuthenticatedUser } = useAppStore();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [alreadyRegistered, setAlreadyRegistered] = useState(false);
 
   const {
     register,
@@ -34,26 +36,36 @@ export function RegisterPage() {
 
   const onSubmit = async (values: RegisterFormValues) => {
     setServerError(null);
+    setAlreadyRegistered(false);
     try {
       const tokens = await repointelApi.auth.register(values);
       tokenStorage.setTokens(tokens.access_token, tokens.refresh_token);
       setAuthenticatedUser(tokens.user);
       navigate('/app/overview');
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setAlreadyRegistered(true);
+        setServerError('An account with this email already exists.');
+        return;
+      }
       setServerError(err instanceof ApiError ? err.detail : 'Unable to create account');
     }
   };
 
   return (
-    <div className="grid min-h-screen bg-canvas lg:grid-cols-12">
-      <div className="hidden items-center justify-center border-r border-subtle bg-surface p-10 lg:col-span-6 lg:flex">
+    <div className="relative grid min-h-screen overflow-hidden lg:grid-cols-12">
+      <div className="pointer-events-none fixed inset-0">
+        <div className="absolute -left-24 top-10 h-96 w-96 rounded-full bg-sky-400/20 blur-[110px]" />
+        <div className="absolute -right-24 bottom-10 h-96 w-96 rounded-full bg-purple-500/20 blur-[110px]" />
+      </div>
+      <div className="relative hidden items-center justify-center border-r border-subtle bg-surface/40 p-10 backdrop-blur-xl lg:col-span-6 lg:flex">
         <div className="w-full max-w-lg space-y-5">
-          <RepoTopologySphere3D
-            heightClass="h-[340px]"
-            caption="REPOINTEL AI · Hybrid RAG + Explainable ML"
+          <GitHubBranchHelix3D
+            heightClass="h-[360px]"
+            caption="GitHub Branch, Commit & PR Merge Pipeline"
           />
           <p className="text-xs leading-relaxed text-secondary">
-            Start indexing repositories, running root-cause bug investigations, and scoring change risk.
+            Connect any GitHub repository URL to inspect commits, branches, pull requests, and AI code answers.
           </p>
         </div>
       </div>
@@ -79,13 +91,19 @@ export function RegisterPage() {
 
             {serverError && (
               <div className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
-                {serverError}
+                <span>{serverError}</span>
+                {alreadyRegistered && (
+                  <Link to="/login" className="ml-2 font-semibold underline hover:text-primary">
+                    Sign in instead
+                  </Link>
+                )}
               </div>
             )}
 
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="reg-name" className="text-xs font-medium text-secondary">
+                <label htmlFor="reg-name" className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary">
+                  <User className="h-3.5 w-3.5 text-accent" />
                   Full name
                 </label>
                 <Input id="reg-name" placeholder="Alex Rivera" {...register('full_name')} />
@@ -93,7 +111,8 @@ export function RegisterPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="reg-email" className="text-xs font-medium text-secondary">
+                <label htmlFor="reg-email" className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary">
+                  <Mail className="h-3.5 w-3.5 text-accent" />
                   Work email
                 </label>
                 <Input
@@ -106,7 +125,8 @@ export function RegisterPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="reg-password" className="text-xs font-medium text-secondary">
+                <label htmlFor="reg-password" className="inline-flex items-center gap-1.5 text-xs font-medium text-secondary">
+                  <Lock className="h-3.5 w-3.5 text-accent" />
                   Password
                 </label>
                 <Input
@@ -120,6 +140,7 @@ export function RegisterPage() {
 
               <Button type="submit" className="w-full" disabled={isSubmitting}>
                 {isSubmitting ? 'Creating account...' : 'Create workspace'}
+                <ArrowRight className="h-4 w-4" />
               </Button>
             </form>
 

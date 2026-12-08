@@ -38,7 +38,10 @@ export function EvaluationPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-primary">RAG evaluation center</h1>
+          <h1 className="flex items-center gap-2 text-xl font-semibold text-primary">
+            <FlaskConical className="h-5 w-5 text-accent" />
+            RAG evaluation center
+          </h1>
           <p className="text-xs text-secondary">
             Measure retrieval Recall@5, Mean Reciprocal Rank, citation accuracy, faithfulness, and response latency.
           </p>
@@ -81,7 +84,7 @@ export function EvaluationPage() {
               {latest.details_json.map((d, i) => (
                 <div
                   key={i}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-subtle bg-canvas px-3 py-2 text-xs"
+                  className="glass-subcard flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs"
                 >
                   <div>
                     <div className="font-medium text-primary">{d.question}</div>

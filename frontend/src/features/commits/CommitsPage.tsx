@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Activity,
   AlertCircle,
   Bot,
+  Bug,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -29,6 +31,8 @@ import { Badge, Button, Card, EmptyState, Input, Skeleton } from '@/components/u
 import { ApiError } from '@/services/api-client';
 import { repointelApi } from '@/services/repointel-api';
 import { useAppStore } from '@/stores/app-store';
+import type { Repository } from '@/types/api';
+import { normalizeGitHubRepoSlug } from '@/utils/github';
 
 export function CommitsPage() {
   const { activeRepoId, setActiveRepoId } = useAppStore();
@@ -50,7 +54,7 @@ export function CommitsPage() {
   const { data: commits = [], isLoading } = useQuery({
     queryKey: ['repo-commits', activeRepoId, search, bugFixOnly],
     queryFn: () => repointelApi.repositories.commits(activeRepoId!, search || undefined, bugFixOnly),
-    enabled: Boolean(activeRepoId),
+    enabled: Boolean(activeRepo),
   });
 
   const syncMutation = useMutation({
@@ -68,12 +72,29 @@ export function CommitsPage() {
     onSuccess: (created) => {
       setRepoInput('');
       setConnectError(null);
+      queryClient.setQueryData<Repository[]>(['repositories'], (prev = []) => [
+        created,
+        ...prev.filter((r) => r.id !== created.id),
+      ]);
       setActiveRepoId(created.id);
       void queryClient.invalidateQueries({ queryKey: ['repositories'] });
       void queryClient.invalidateQueries({ queryKey: ['repo-commits'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics', 'overview'] });
     },
     onError: (err: Error) => {
+      if (err instanceof ApiError && err.status === 409) {
+        const slug = normalizeGitHubRepoSlug(repoInput);
+        const existing = repos.find((r) => r.full_name.toLowerCase() === slug);
+        if (existing) {
+          setRepoInput('');
+          setConnectError(null);
+          setActiveRepoId(existing.id);
+          void repointelApi.repositories.syncCommits(existing.id).then(() => {
+            void queryClient.invalidateQueries({ queryKey: ['repo-commits', existing.id] });
+          });
+          return;
+        }
+      }
       setConnectError(err instanceof ApiError ? err.detail : err.message);
     },
   });
@@ -159,10 +180,10 @@ export function CommitsPage() {
                   setExpandedId(null);
                   setActiveRepoId(repo.id);
                 }}
-                className={`rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
+                className={`rounded-full border px-3 py-1 font-mono text-xs transition-all backdrop-blur-md ${
                   active
-                    ? 'border-accent bg-accent-soft text-accent font-semibold'
-                    : 'border-subtle bg-canvas text-secondary hover:border-strong hover:text-primary'
+                    ? 'border-accent/60 bg-accent-soft text-accent font-semibold shadow-[0_4px_14px_rgba(56,189,248,0.2)]'
+                    : 'glass-subcard text-secondary hover:text-primary'
                 }`}
               >
                 {repo.full_name}
@@ -220,7 +241,10 @@ export function CommitsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-primary">
+          <h1 className="flex items-center gap-2.5 text-xl font-semibold text-primary">
+            <span className="glow-icon-solid inline-flex rounded-lg p-2">
+              <GitCommitHorizontal className="h-4 w-4" />
+            </span>
             GitHub commits & change history{activeRepo ? ` · ${activeRepo.full_name}` : ''}
           </h1>
           <p className="text-xs text-secondary">
@@ -237,24 +261,44 @@ export function CommitsPage() {
 
       {/* Summary KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <div className="text-xs text-secondary">Synced commits</div>
-          <div className="mt-1.5 font-mono text-xl font-semibold text-primary">{commits.length}</div>
-        </Card>
-        <Card>
-          <div className="text-xs text-secondary">Contributors</div>
-          <div className="mt-1.5 font-mono text-xl font-semibold text-primary">{contributors}</div>
-        </Card>
-        <Card>
-          <div className="text-xs text-secondary">Bug-fix commits</div>
-          <div className="mt-1.5 font-mono text-xl font-semibold text-warn">{bugFixCount}</div>
-        </Card>
-        <Card>
-          <div className="text-xs text-secondary">Line churn</div>
-          <div className="mt-1.5 font-mono text-xl font-semibold">
-            <span className="text-signal">+{totalAdditions}</span>{' '}
-            <span className="text-danger">-{totalDeletions}</span>
+        <Card className="flex items-start justify-between">
+          <div>
+            <div className="text-xs font-medium text-secondary">Synced commits</div>
+            <div className="mt-1.5 font-mono text-xl font-semibold text-primary">{commits.length}</div>
           </div>
+          <Badge tone="accent">
+            <GitCommitHorizontal className="h-3.5 w-3.5" />
+          </Badge>
+        </Card>
+        <Card className="flex items-start justify-between">
+          <div>
+            <div className="text-xs font-medium text-secondary">Contributors</div>
+            <div className="mt-1.5 font-mono text-xl font-semibold text-primary">{contributors}</div>
+          </div>
+          <Badge tone="neutral">
+            <Users className="h-3.5 w-3.5" />
+          </Badge>
+        </Card>
+        <Card className="flex items-start justify-between">
+          <div>
+            <div className="text-xs font-medium text-secondary">Bug-fix commits</div>
+            <div className="mt-1.5 font-mono text-xl font-semibold text-warn">{bugFixCount}</div>
+          </div>
+          <Badge tone="warn">
+            <Bug className="h-3.5 w-3.5" />
+          </Badge>
+        </Card>
+        <Card className="flex items-start justify-between">
+          <div>
+            <div className="text-xs font-medium text-secondary">Line churn</div>
+            <div className="mt-1.5 font-mono text-xl font-semibold">
+              <span className="text-signal">+{totalAdditions}</span>{' '}
+              <span className="text-danger">-{totalDeletions}</span>
+            </div>
+          </div>
+          <Badge tone="signal">
+            <Activity className="h-3.5 w-3.5" />
+          </Badge>
         </Card>
       </div>
 
@@ -269,22 +313,24 @@ export function CommitsPage() {
             <div className="h-52">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={contributorStats} layout="vertical" margin={{ left: 10, right: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
-                  <XAxis type="number" allowDecimals={false} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                  <XAxis type="number" allowDecimals={false} tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} />
                   <YAxis
                     type="category"
                     dataKey="author"
                     width={110}
-                    tick={{ fill: '#cbd5e1', fontSize: 11 }}
+                    tick={{ fill: 'var(--text-primary)', fontSize: 11 }}
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#0f172a',
-                      borderColor: '#334155',
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
                       fontSize: '12px',
+                      borderRadius: '8px',
                     }}
                   />
-                  <Bar dataKey="commits" fill="#38bdf8" radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="commits" fill="var(--accent-primary)" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -298,18 +344,20 @@ export function CommitsPage() {
             <div className="h-52">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={activityTimeline} margin={{ left: -12, right: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
-                  <XAxis dataKey="day" tick={{ fill: '#94a3b8', fontSize: 10 }} />
-                  <YAxis allowDecimals={false} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                  <XAxis dataKey="day" tick={{ fill: 'var(--text-secondary)', fontSize: 10 }} />
+                  <YAxis allowDecimals={false} tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#0f172a',
-                      borderColor: '#334155',
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
                       fontSize: '12px',
+                      borderRadius: '8px',
                     }}
                   />
-                  <Bar dataKey="commits" name="Commits" fill="#22c55e" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="bugFixes" name="Bug fixes" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="commits" name="Commits" fill="var(--accent-signal)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="bugFixes" name="Bug fixes" fill="var(--accent-warn)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -327,7 +375,7 @@ export function CommitsPage() {
                 {hottestFiles.map((file) => (
                   <div
                     key={file.filename}
-                    className="flex items-center justify-between gap-2 rounded border border-subtle bg-canvas px-2.5 py-1.5 font-mono text-[11px]"
+                    className="glass-subcard flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 font-mono text-[11px]"
                   >
                     <span className="truncate text-primary" title={file.filename}>
                       {file.filename}
@@ -449,7 +497,7 @@ export function CommitsPage() {
                 </div>
 
                 {isExpanded && (
-                  <div className="border-t border-subtle bg-canvas p-4 space-y-3">
+                  <div className="border-t border-subtle bg-elevated/35 p-4 space-y-3 backdrop-blur-md">
                     {restLines && (
                       <pre className="whitespace-pre-wrap rounded border border-subtle bg-surface p-2.5 font-mono text-xs text-secondary">
                         {restLines}

@@ -36,6 +36,12 @@ async def list_repository_files(
         .sort("path", 1)
         .to_list(length=5000)
     )
+    if not files:
+        files = (
+            await db.repository_files.find({"repository_id": repo["id"]})
+            .sort("path", 1)
+            .to_list(length=5000)
+        )
     if q:
         ql = q.lower()
         files = [f for f in files if ql in f["path"].lower()]
@@ -53,6 +59,10 @@ async def get_repository_file_content(
     file_row = await db.repository_files.find_one(
         {"repository_id": repo["id"], "branch": repo["active_branch"], "path": path}
     )
+    if file_row is None:
+        file_row = await db.repository_files.find_one(
+            {"repository_id": repo["id"], "path": path}
+        )
     if file_row is None:
         raise NotFoundError(f"File '{path}' not found on branch '{repo['active_branch']}'")
     return RepoFileDetail.model_validate(file_row)
@@ -99,6 +109,8 @@ async def get_repository_architecture(
     files = await db.repository_files.find(
         {"repository_id": repo["id"], "branch": repo["active_branch"]}
     ).to_list(length=5000)
+    if not files:
+        files = await db.repository_files.find({"repository_id": repo["id"]}).to_list(length=5000)
     edges = await db.dependency_edges.find({"repository_id": repo["id"]}).to_list(length=5000)
 
     in_deg: dict[str, int] = {}

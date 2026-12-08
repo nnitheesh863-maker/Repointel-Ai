@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { LoginPage } from '@/features/auth/LoginPage';
+import { RegisterPage } from '@/features/auth/RegisterPage';
 import { CommitsPage } from '@/features/commits/CommitsPage';
 import { LandingPage } from '@/features/landing/LandingPage';
 import { OverviewPage } from '@/features/dashboard/OverviewPage';
@@ -25,6 +26,7 @@ describe('REPOINTEL AI Frontend', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
+    localStorage.clear();
   });
 
   it('renders landing page with product headline and CTA', () => {
@@ -47,6 +49,18 @@ describe('REPOINTEL AI Frontend', () => {
     await user.click(screen.getByRole('button', { name: /Sign in/i }));
     expect(await screen.findByText(/Enter a valid email address/i)).toBeInTheDocument();
     expect(await screen.findByText(/Password is required/i)).toBeInTheDocument();
+    expect(screen.getByText(/GitHub Vault 3D/i)).toBeInTheDocument();
+  });
+
+  it('renders dedicated GitHub Branch 3D scene on RegisterPage', () => {
+    renderWithProviders(
+      <Routes>
+        <Route path="/register" element={<RegisterPage />} />
+      </Routes>,
+      '/register',
+    );
+    expect(screen.getByText(/Git Branch 3D/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Create your workspace/i })).toBeInTheDocument();
   });
 
   it('renders overview metrics from real API response', async () => {
@@ -85,6 +99,8 @@ describe('REPOINTEL AI Frontend', () => {
 
     renderWithProviders(<OverviewPage />);
     await waitFor(() => expect(screen.getByText('48')).toBeInTheDocument());
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(screen.getByText(/Live Repository Intelligence Graph/i)).toBeInTheDocument();
     expect(screen.getByText('185')).toBeInTheDocument();
     expect(screen.getByText('acme/repointel')).toBeInTheDocument();
   });
@@ -180,5 +196,24 @@ describe('REPOINTEL AI Frontend', () => {
     expect(await screen.findByText(/Fix auth middleware token refresh/i)).toBeInTheDocument();
     expect(screen.getByText('def5678')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Ask AI/i })).toBeInTheDocument();
+  });
+
+  it('does not fetch commits for stale unowned activeRepoId from localStorage', async () => {
+    localStorage.setItem('repointel_active_repo', '6');
+    localStorage.setItem('repointel_active_repo_owner', '999');
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    renderWithProviders(<CommitsPage />);
+    await screen.findByText(/Select or connect a repository/i);
+    const calledUrls = fetchSpy.mock.calls.map(([req]) =>
+      typeof req === 'string' ? req : req instanceof URL ? req.toString() : req.url,
+    );
+    expect(calledUrls.some((u) => u.includes('/repositories/6/commits'))).toBe(false);
   });
 });

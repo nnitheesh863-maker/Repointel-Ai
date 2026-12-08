@@ -1,36 +1,42 @@
 :root,
 [data-theme="dark"] {
-  --bg-canvas: #0A0C10;
-  --bg-surface: #11141B;
-  --bg-elevated: #181C26;
-  --border-subtle: #232938;
-  --border-strong: #333D54;
-  --text-primary: #F1F5F9;
-  --text-secondary: #94A3B8;
-  --text-muted: #64748B;
-  --accent-primary: #3B82F6;
-  --accent-primary-hover: #2563EB;
-  --accent-primary-soft: rgba(59, 130, 246, 0.14);
-  --accent-signal: #10B981;
-  --accent-warn: #F59E0B;
-  --accent-danger: #EF4444;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --bg-canvas: #081229;
+  --bg-surface: rgba(16, 35, 72, 0.56);
+  --bg-elevated: rgba(56, 189, 248, 0.14);
+  --border-subtle: rgba(186, 230, 253, 0.28);
+  --border-strong: rgba(125, 211, 252, 0.56);
+  --text-primary: #f8fbff;
+  --text-secondary: #cbe0fa;
+  --text-muted: #93b0d9;
+  --accent-primary: #38bdf8;
+  --accent-primary-hover: #7dd3fc;
+  --accent-primary-soft: rgba(56, 189, 248, 0.22);
+  --accent-violet: #c084fc;
+  --accent-indigo: #818cf8;
+  --accent-glow: rgba(56, 189, 248, 0.52);
+  --accent-signal: #34d399;
+  --accent-warn: #fbbf24;
+  --accent-danger: #fb7185;
+  --shadow-card: 0 20px 50px rgba(4, 10, 28, 0.58), inset 0 1px 1px rgba(255, 255, 255, 0.38);
 }
 
 [data-theme="light"] {
-  --bg-canvas: #F8FAFC;
-  --bg-surface: #FFFFFF;
-  --bg-elevated: #F1F5F9;
-  --border-subtle: #E2E8F0;
-  --border-strong: #CBD5E1;
-  --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #64748B;
-  --accent-primary: #2563EB;
-  --accent-primary-hover: #1D4ED8;
-  --accent-primary-soft: rgba(37, 99, 235, 0.1);
+  --bg-canvas: #a9c6ff;
+  --bg-surface: rgba(242, 247, 255, 0.48);
+  --bg-elevated: rgba(255, 255, 255, 0.56);
+  --border-subtle: rgba(255, 255, 255, 0.65);
+  --border-strong: rgba(99, 102, 241, 0.58);
+  --text-primary: #0f1b3d;
+  --text-secondary: #2b3f73;
+  --text-muted: #4b6199;
+  --accent-primary: #4f46e5;
+  --accent-primary-hover: #4338ca;
+  --accent-primary-soft: rgba(79, 70, 229, 0.16);
+  --accent-violet: #9333ea;
+  --accent-indigo: #4f46e5;
+  --accent-glow: rgba(124, 58, 237, 0.42);
   --accent-signal: #059669;
-  --accent-warn: #D97706;
-  --accent-danger: #DC2626;
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --accent-warn: #d97706;
+  --accent-danger: #e11d48;
+  --shadow-card: 0 18px 46px rgba(55, 48, 163, 0.22), inset 0 1px 1.5px rgba(255, 255, 255, 0.92);
 }

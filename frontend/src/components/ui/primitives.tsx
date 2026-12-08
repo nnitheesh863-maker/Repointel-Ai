@@ -9,7 +9,7 @@ export function Card({
   return (
     <div
       className={clsx(
-        'rounded-lg border border-subtle bg-surface p-5 shadow-[var(--shadow-card)]',
+        'rounded-2xl border border-subtle bg-surface p-5 backdrop-blur-xl shadow-[var(--shadow-card)]',
         className,
       )}
       {...props}
@@ -32,21 +32,24 @@ export function Button({
   ...props
 }: ButtonProps) {
   const variants = {
-    primary: 'bg-accent text-white hover:bg-accent-hover border border-transparent',
-    secondary: 'bg-elevated text-primary border border-subtle hover:border-strong',
-    ghost: 'bg-transparent text-secondary hover:text-primary hover:bg-elevated border border-transparent',
-    danger: 'bg-danger/15 text-danger border border-danger/30 hover:bg-danger/25',
+    primary: 'glass-pill-cta rounded-full',
+    secondary:
+      'rounded-full bg-elevated text-primary border border-strong backdrop-blur-md hover:bg-white/20 hover:border-accent/60',
+    ghost:
+      'rounded-full bg-transparent text-secondary hover:text-primary hover:bg-elevated border border-transparent',
+    danger:
+      'rounded-full bg-danger/15 text-danger border border-danger/35 hover:bg-danger/25 backdrop-blur-md',
   };
   const sizes = {
-    sm: 'px-2.5 py-1.5 text-xs',
-    md: 'px-3.5 py-2 text-sm',
-    lg: 'px-5 py-2.5 text-sm',
+    sm: 'px-3 py-1.5 text-xs',
+    md: 'px-4 py-2 text-sm',
+    lg: 'px-6 py-2.5 text-sm',
   };
 
   return (
     <button
       className={clsx(
-        'inline-flex items-center justify-center gap-2 rounded-md font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:cursor-not-allowed disabled:opacity-50',
+        'inline-flex items-center justify-center gap-2 font-medium transition-all focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:cursor-not-allowed disabled:opacity-50',
         variants[variant],
         sizes[size],
         className,
@@ -64,7 +67,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
       <input
         ref={ref}
         className={clsx(
-          'w-full rounded-md border border-subtle bg-canvas px-3 py-2 text-sm text-primary placeholder:text-muted focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent',
+          'w-full rounded-xl border border-subtle bg-elevated px-3.5 py-2 text-sm text-primary backdrop-blur-md placeholder:text-muted focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent',
           className,
         )}
         {...props}
@@ -73,7 +76,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   },
 );
 
-type BadgeTone = 'neutral' | 'accent' | 'signal' | 'warn' | 'danger';
+type BadgeTone = 'neutral' | 'accent' | 'violet' | 'signal' | 'warn' | 'danger';
 
 export function Badge({
   tone = 'neutral',
@@ -85,16 +88,17 @@ export function Badge({
   className?: string;
 }) {
   const tones: Record<BadgeTone, string> = {
-    neutral: 'bg-elevated text-secondary border-subtle',
-    accent: 'bg-accent-soft text-accent border-accent/30',
-    signal: 'bg-signal/15 text-signal border-signal/30',
-    warn: 'bg-warn/15 text-warn border-warn/30',
-    danger: 'bg-danger/15 text-danger border-danger/30',
+    neutral: 'bg-elevated text-secondary border-subtle backdrop-blur-md',
+    accent: 'bg-accent-soft text-accent border-accent/40 backdrop-blur-md',
+    violet: 'bg-purple-500/15 text-[var(--accent-violet)] border-purple-400/40 backdrop-blur-md',
+    signal: 'bg-signal/15 text-signal border-signal/35 backdrop-blur-md',
+    warn: 'bg-warn/15 text-warn border-warn/35 backdrop-blur-md',
+    danger: 'bg-danger/15 text-danger border-danger/35 backdrop-blur-md',
   };
   return (
     <span
       className={clsx(
-        'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium',
+        'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium',
         tones[tone],
         className,
       )}
@@ -105,7 +109,7 @@ export function Badge({
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={clsx('animate-pulse rounded-md bg-elevated', className)} />;
+  return <div className={clsx('animate-pulse rounded-2xl bg-elevated', className)} />;
 }
 
 export function EmptyState({
@@ -121,7 +125,7 @@ export function EmptyState({
 }) {
   return (
     <Card className="flex flex-col items-center justify-center py-12 text-center">
-      <div className="mb-3 rounded-lg border border-subtle bg-elevated p-3 text-secondary">
+      <div className="glow-icon-badge mb-3 rounded-2xl p-3.5">
         {icon}
       </div>
       <h3 className="text-base font-semibold text-primary">{title}</h3>

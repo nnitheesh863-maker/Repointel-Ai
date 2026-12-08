@@ -48,7 +48,10 @@ export function BugInvestigationPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold text-primary">Bug investigation</h1>
+        <h1 className="flex items-center gap-2 text-xl font-semibold text-primary">
+          <Bug className="h-5 w-5 text-warn" />
+          Bug investigation
+        </h1>
         <p className="text-xs text-secondary">
           Paste a stack trace or describe failing behavior to trace linked modules and separate confirmed facts from hypotheses.
         </p>
@@ -78,7 +81,7 @@ export function BugInvestigationPage() {
               value={symptom}
               onChange={(e) => setSymptom(e.target.value)}
               placeholder="Paste error log, traceback, or failing function symptom..."
-              className="w-full rounded-md border border-subtle bg-canvas p-3 font-mono text-xs text-primary placeholder:text-muted focus:border-accent focus:outline-none"
+              className="w-full rounded-xl border border-subtle bg-elevated/60 p-3 font-mono text-xs text-primary backdrop-blur-md placeholder:text-muted focus:border-accent focus:outline-none"
             />
           </div>
           <Button type="submit" disabled={createMutation.isPending || symptom.trim().length < 5}>

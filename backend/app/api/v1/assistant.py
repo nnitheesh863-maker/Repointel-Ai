@@ -120,6 +120,9 @@ async def _persist_chat_exchange(
         await db.indexing_jobs.insert_one(job_doc)
         try:
             await run_repository_indexing(db, repo, job_doc, incremental=False)
+            refreshed = await db.repositories.find_one({"id": repo["id"]})
+            if refreshed is not None:
+                repo = refreshed
         except Exception:
             pass
 
@@ -230,6 +233,7 @@ async def stream_chat_with_repository(
             "sources": [
                 {
                     "id": s["id"],
+                    "chunk_id": s.get("chunk_id"),
                     "file_path": s["file_path"],
                     "symbol_name": s.get("symbol_name"),
                     "start_line": s["start_line"],

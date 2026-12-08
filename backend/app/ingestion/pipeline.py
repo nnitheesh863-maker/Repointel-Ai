@@ -162,14 +162,25 @@ def _scan_local_repository(local_path: str) -> tuple[str, list[tuple[str, str]],
                         "additions": 0,
                         "deletions": 0,
                         "paths": [],
+                        "files_detail": [],
                     }
                 elif current is not None and "\t" in line:
                     parts = line.split("\t")
                     if len(parts) == 3:
                         add_s, del_s, fpath = parts
-                        current["additions"] += int(add_s) if add_s.isdigit() else 0
-                        current["deletions"] += int(del_s) if del_s.isdigit() else 0
+                        add_i = int(add_s) if add_s.isdigit() else 0
+                        del_i = int(del_s) if del_s.isdigit() else 0
+                        current["additions"] += add_i
+                        current["deletions"] += del_i
                         current["paths"].append(fpath)
+                        current["files_detail"].append(
+                            {
+                                "filename": fpath,
+                                "status": "modified",
+                                "additions": add_i,
+                                "deletions": del_i,
+                            }
+                        )
             if current is not None:
                 commits.append(current)
         except Exception:
@@ -325,6 +336,64 @@ async def sync_repository_commits(
     return inserted_or_updated
 
 
+async def sync_repository_pull_requests(
+    db: Any,
+    repository: dict[str, Any],
+    limit: int = 10,
+) -> int:
+    """Fetch pull requests and changed file diffs from GitHub and upsert into MongoDB."""
+    if repository.get("local_path"):
+        return 0
+    repo_id = repository["id"]
+    token = await _get_user_github_token(db, repository["owner_id"])
+    gh = GitHubClient(access_token=token)
+    try:
+        gh_prs = await gh.list_pull_requests(repository["full_name"], state="all", limit=limit)
+    except Exception:
+        return 0
+
+    synced = 0
+    for pr_item in gh_prs:
+        pr_num = int(pr_item["number"])
+        try:
+            pr_files = await gh.list_pull_request_files(repository["full_name"], pr_num)
+        except Exception:
+            pr_files = []
+        existing_pr = await db.pull_requests.find_one({"repository_id": repo_id, "pr_number": pr_num})
+        pr_payload = {
+            "repository_id": repo_id,
+            "pr_number": pr_num,
+            "title": str(pr_item.get("title") or "")[:400],
+            "author": str((pr_item.get("user") or {}).get("login") or "unknown"),
+            "state": str(pr_item.get("state") or "open"),
+            "head_branch": str((pr_item.get("head") or {}).get("ref") or ""),
+            "base_branch": str((pr_item.get("base") or {}).get("ref") or repository["active_branch"]),
+            "html_url": str(pr_item.get("html_url") or ""),
+            "changed_files_count": len(pr_files),
+            "additions": sum(int(f.get("additions", 0)) for f in pr_files),
+            "deletions": sum(int(f.get("deletions", 0)) for f in pr_files),
+            "changed_files_json": [
+                {
+                    "filename": f.get("filename"),
+                    "status": f.get("status"),
+                    "additions": f.get("additions", 0),
+                    "deletions": f.get("deletions", 0),
+                    "patch": (f.get("patch") or "")[:1500],
+                }
+                for f in pr_files
+            ],
+            "updated_at": datetime.now(UTC),
+        }
+        if existing_pr is None:
+            pr_payload["id"] = await next_id(db, "pull_requests")
+            pr_payload["created_at"] = datetime.now(UTC)
+            await db.pull_requests.insert_one(pr_payload)
+        else:
+            await db.pull_requests.update_one({"id": existing_pr["id"]}, {"$set": pr_payload})
+        synced += 1
+    return synced
+
+
 async def run_repository_indexing(
     db: Any,
     repository: dict[str, Any],
@@ -375,52 +444,7 @@ async def run_repository_indexing(
                     if content:
                         source_files.append((rel_path, content))
 
-            gh = GitHubClient(access_token=token)
-            try:
-                gh_prs = await gh.list_pull_requests(repository["full_name"], state="all", limit=10)
-            except Exception:
-                gh_prs = []
-            for pr_item in gh_prs:
-                pr_num = int(pr_item["number"])
-                try:
-                    pr_files = await gh.list_pull_request_files(repository["full_name"], pr_num)
-                except Exception:
-                    pr_files = []
-                existing_pr = await db.pull_requests.find_one(
-                    {"repository_id": repo_id, "pr_number": pr_num}
-                )
-                pr_payload = {
-                    "repository_id": repo_id,
-                    "pr_number": pr_num,
-                    "title": str(pr_item.get("title") or "")[:400],
-                    "author": str((pr_item.get("user") or {}).get("login") or "unknown"),
-                    "state": str(pr_item.get("state") or "open"),
-                    "head_branch": str((pr_item.get("head") or {}).get("ref") or ""),
-                    "base_branch": str((pr_item.get("base") or {}).get("ref") or branch),
-                    "html_url": str(pr_item.get("html_url") or ""),
-                    "changed_files_count": len(pr_files),
-                    "additions": sum(int(f.get("additions", 0)) for f in pr_files),
-                    "deletions": sum(int(f.get("deletions", 0)) for f in pr_files),
-                    "changed_files_json": [
-                        {
-                            "filename": f.get("filename"),
-                            "status": f.get("status"),
-                            "additions": f.get("additions", 0),
-                            "deletions": f.get("deletions", 0),
-                            "patch": (f.get("patch") or "")[:1500],
-                        }
-                        for f in pr_files
-                    ],
-                    "updated_at": datetime.now(UTC),
-                }
-                if existing_pr is None:
-                    pr_payload["id"] = await next_id(db, "pull_requests")
-                    pr_payload["created_at"] = datetime.now(UTC)
-                    await db.pull_requests.insert_one(pr_payload)
-                else:
-                    await db.pull_requests.update_one(
-                        {"id": existing_pr["id"]}, {"$set": pr_payload}
-                    )
+            await sync_repository_pull_requests(db, repository, limit=10)
 
         # Upsert branch record
         existing_branch = await db.repository_branches.find_one(

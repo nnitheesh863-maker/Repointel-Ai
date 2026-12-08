@@ -2,6 +2,7 @@ import { apiRequest } from '@/services/api-client';
 import type {
   ArchitectureOverview,
   AuthTokens,
+  ChatMessage,
   CodeSymbol,
   CommitItem,
   Conversation,
@@ -69,6 +70,8 @@ export const repointelApi = {
     },
     syncCommits: (id: number) =>
       apiRequest<CommitItem[]>(`/repositories/${id}/commits/sync`, { method: 'POST' }),
+    syncGitHub: (id: number) =>
+      apiRequest<Repository>(`/repositories/${id}/github/sync`, { method: 'POST' }),
   },
 
   assistant: {
@@ -81,7 +84,7 @@ export const repointelApi = {
     deleteConversation: (conversationId: number) =>
       apiRequest<void>(`/assistant/conversations/${conversationId}`, { method: 'DELETE' }),
     feedback: (data: { message_id: number; rating: number; note?: string }) =>
-      apiRequest('/assistant/feedback', { method: 'POST', body: data }),
+      apiRequest<ChatMessage>('/assistant/feedback', { method: 'POST', body: data }),
   },
 
   code: {

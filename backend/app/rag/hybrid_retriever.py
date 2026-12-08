@@ -37,6 +37,8 @@ async def hybrid_retrieve(
     if branch:
         filt["branch"] = branch
     chunks = await db.code_chunks.find(filt).to_list(length=5000)
+    if not chunks and branch:
+        chunks = await db.code_chunks.find({"repository_id": repository_id}).to_list(length=5000)
     if not chunks:
         return []
 
@@ -47,9 +49,12 @@ async def hybrid_retrieve(
         tokenize_code_text(f"{c['file_path']} {c.get('symbol_name') or ''} {c['content']}")
         for c in chunks
     ]
-    bm25 = BM25Okapi(tokenized_docs)
-    bm25_raw = bm25.get_scores(query_tokens) if query_tokens else [0.0] * len(chunks)
-    max_bm25 = max(float(x) for x in bm25_raw) if len(bm25_raw) > 0 else 1.0
+    if query_tokens and any(tokenized_docs):
+        bm25 = BM25Okapi(tokenized_docs)
+        bm25_raw = bm25.get_scores(query_tokens)
+    else:
+        bm25_raw = [0.0] * len(chunks)
+    max_bm25 = max((max(0.0, float(x)) for x in bm25_raw), default=1.0)
     max_bm25 = max(max_bm25, 1e-6)
 
     symbols = await db.code_symbols.find({"repository_id": repository_id}).to_list(length=5000)
@@ -62,12 +67,13 @@ async def hybrid_retrieve(
         ):
             matched_symbol_files.add(sym["file_path"])
             matched_symbol_names.add(sym["qualified_name"])
+            matched_symbol_names.add(sym["name"])
 
     vector_scores: list[tuple[int, float]] = []
     lexical_scores: list[tuple[int, float]] = []
     for idx, chunk in enumerate(chunks):
         v_score = max(0.0, cosine_similarity(query_vec, chunk.get("embedding")))
-        l_score = float(bm25_raw[idx]) / max_bm25
+        l_score = max(0.0, float(bm25_raw[idx])) / max_bm25
         vector_scores.append((idx, v_score))
         lexical_scores.append((idx, l_score))
 
@@ -101,10 +107,13 @@ async def hybrid_retrieve(
         v_score = vector_scores[idx][1]
         l_score = lexical_scores[idx][1]
         rrf = (1.0 / (50 + vector_rank[idx])) + (1.0 / (50 + lexical_rank[idx]))
+        chunk_sym = chunk.get("symbol_name") or ""
+        chunk_sym_short = chunk_sym.rsplit(".", 1)[-1] if chunk_sym else ""
         sym_score = (
             1.0
             if (
-                chunk.get("symbol_name") in matched_symbol_names
+                chunk_sym in matched_symbol_names
+                or chunk_sym_short in matched_symbol_names
                 or chunk["file_path"] in matched_symbol_files
             )
             else 0.0

@@ -96,6 +96,8 @@ async def train_and_predict_repository_risk(
         {"repository_id": repo_id, "branch": repository["active_branch"]}
     ).to_list(length=5000)
     if not files:
+        files = await db.repository_files.find({"repository_id": repo_id}).to_list(length=5000)
+    if not files:
         return "not_indexed", "none", None, []
 
     commits = (
@@ -123,14 +125,27 @@ async def train_and_predict_repository_risk(
         bug_freq: dict[str, int] = {}
         churn: dict[str, int] = {}
         for c in commit_slice:
-            raw_paths = c.get("changed_paths_json")
-            paths = json.loads(raw_paths) if raw_paths else []
-            per_file_churn = (int(c.get("additions", 0)) + int(c.get("deletions", 0))) // max(1, len(paths))
-            for p in paths:
-                freq[p] = freq.get(p, 0) + 1
-                churn[p] = churn.get(p, 0) + per_file_churn
-                if c.get("is_bug_fix"):
-                    bug_freq[p] = bug_freq.get(p, 0) + 1
+            files_detail = c.get("changed_files_detail") or []
+            if files_detail:
+                for fd in files_detail:
+                    p = fd.get("filename")
+                    if not p:
+                        continue
+                    freq[p] = freq.get(p, 0) + 1
+                    churn[p] = churn.get(p, 0) + int(fd.get("additions", 0)) + int(fd.get("deletions", 0))
+                    if c.get("is_bug_fix"):
+                        bug_freq[p] = bug_freq.get(p, 0) + 1
+            else:
+                raw_paths = c.get("changed_paths_json")
+                paths = json.loads(raw_paths) if raw_paths else []
+                per_file_churn = (int(c.get("additions", 0)) + int(c.get("deletions", 0))) // max(
+                    1, len(paths)
+                )
+                for p in paths:
+                    freq[p] = freq.get(p, 0) + 1
+                    churn[p] = churn.get(p, 0) + per_file_churn
+                    if c.get("is_bug_fix"):
+                        bug_freq[p] = bug_freq.get(p, 0) + 1
         return freq, bug_freq, churn
 
     all_freq, all_bug_freq, all_churn = aggregate_commit_stats(commits)
